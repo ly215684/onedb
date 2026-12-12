@@ -1,5 +1,5 @@
 // 无依赖生成 OneDB 应用图标 PNG (1024x1024, RGBA)
-// electron-builder 会依据 build/icon.png 自动生成 .ico / .icns
+// mygo build 会依据 resources/icon.png 生成各平台图标
 import { deflateSync } from 'zlib'
 import { writeFileSync, mkdirSync } from 'fs'
 import { dirname, resolve } from 'path'
@@ -170,7 +170,7 @@ const png = Buffer.concat([
   chunk('IEND', Buffer.alloc(0))
 ])
 
-const out = resolve(__dirname, '../build/icon.png')
+const out = resolve(__dirname, '../resources/icon.png')
 mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, png)
 console.log('icon written:', out, png.length, 'bytes')

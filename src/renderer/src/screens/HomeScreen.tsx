@@ -3,7 +3,7 @@ import { useApp, isOnline } from '../store/useApp'
 import { DB_META, DB_ORDER, dbColor } from '../lib/dbMeta'
 import { useT, useShowDbColor } from '../lib/i18n'
 import { Button, EmptyState } from '../components/ui/primitives'
-import type { ConnectionConfig } from '../../../shared/types'
+import type { ConnectionConfig } from '@/lib/mygo'
 
 function endpoint(c: ConnectionConfig, localLabel: string): string {
   if (c.type === 'sqlite') return c.database || localLabel

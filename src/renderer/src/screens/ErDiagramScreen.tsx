@@ -14,7 +14,7 @@ import { Workflow, RefreshCw, KeyRound, Link2 } from 'lucide-react'
 import { useApp, type Tab } from '../store/useApp'
 import { useT } from '../lib/i18n'
 import { Button, cx } from '../components/ui/primitives'
-import type { ColumnDef, ERDiagram } from '../../../shared/types'
+import type { ColumnDef, ERDiagram } from '@/lib/mygo'
 
 interface TableNodeData extends Record<string, unknown> {
   table: string

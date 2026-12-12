@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import type { DbType } from '../../../shared/types'
+import type { DbType } from '@/lib/mygo'
 import { useT } from '../lib/i18n'
 import { Button, Field, Input, Modal, Spinner } from '../components/ui/primitives'
 

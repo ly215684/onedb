@@ -1,4 +1,4 @@
-import type { DbType } from '../../../shared/types'
+import type { DbType } from '@/lib/mygo'
 
 export interface DbMeta {
   label: string

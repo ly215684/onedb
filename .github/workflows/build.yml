@@ -11,26 +11,34 @@ permissions:
 
 jobs:
   build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # 各平台都会写同一个 draft release，串行执行避免冲突
+      max-parallel: 1
       matrix:
         include:
           - os: windows-latest
-            script: dist:win
-          - os: ubuntu-latest
-            script: dist:linux
+            platform: windows/amd64
           - os: macos-latest
-            script: dist:mac
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+            platform: darwin/universal
+          - os: ubuntu-latest
+            platform: linux/amd64
 
     env:
-      # 跳过 macOS 代码签名（如需签名配置 CSC_FOR_PULL_REQUEST 等证书 secrets）
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # 更新签名私钥，由 `mygo keygen` 生成后写入仓库 Secret
+      MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -38,58 +46,28 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          # pnpm 11 要求 Node.js >= 22.13（依赖 node:sqlite 内置模块）
           node-version: 22
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build (${{ matrix.script }})
-        # package.json 的 dist 脚本已固定 --publish never，发布由下方 release job 统一处理
-        run: pnpm run ${{ matrix.script }}
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: onedb-${{ matrix.os }}
-          path: |
-            release/*/*.exe
-            release/*/*.msi
-            release/*/*.dmg
-            release/*/*.zip
-            release/*/*.AppImage
-            release/*/*.deb
-            release/*/*.blockmap
-            release/*/*.yml
-          if-no-files-found: error
+      - name: Build and upload
+        run: pnpm exec mygo build -platform ${{ matrix.platform }} -upload
 
-  release:
+  publish:
     name: Publish Release
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          # 去掉每平台的顶层目录，方便统一收集安装包
-          merge-multiple: true
-
-      - name: List artifacts
-        run: ls -R artifacts
-
-      - name: Create / Update Release
-        uses: softprops/action-gh-release@v2
-        with:
-          # *.yml / *.blockmap 是 electron-updater 的版本元数据与差量下载文件，必须一并发布
-          files: |
-            artifacts/**/*.exe
-            artifacts/**/*.dmg
-            artifacts/**/*.zip
-            artifacts/**/*.AppImage
-            artifacts/**/*.deb
-            artifacts/**/*.yml
-            artifacts/**/*.blockmap
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest

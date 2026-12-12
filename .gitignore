@@ -2,9 +2,11 @@ node_modules
 dist
 out
 release
+.mygo
 *.log
 .DS_Store
 .eslintcache
 coverage
 _release
 _design
+mygo-update.key

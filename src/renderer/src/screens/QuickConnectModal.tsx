@@ -4,7 +4,7 @@ import { useApp } from '../store/useApp'
 import { useT } from '../lib/i18n'
 import { DB_META, DB_ORDER, dbColor, uid } from '../lib/dbMeta'
 import { Button, Field, Input, Modal, Select, Toggle } from '../components/ui/primitives'
-import type { ConnectionConfig, DbType, TestResult } from '../../../shared/types'
+import type { ConnectionConfig, DbType, TestResult } from '@/lib/mygo'
 
 const ACCENT_PRESETS = ['#3a66e2', '#008cb1', '#f2994a', '#008342', '#cb3f4a', '#4caf50', '#21c1e0', '#8a3ffc']
 

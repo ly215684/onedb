@@ -5,7 +5,7 @@ import { useT } from '../lib/i18n'
 import { Button, Modal, cx } from '../components/ui/primitives'
 import { Pagination } from '../components/ui/Pagination'
 import { useColumnSelect } from '../components/useColumnSelect'
-import type { MongoDoc } from '../../../shared/types'
+import type { MongoDoc } from '@/lib/mygo'
 
 export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
   const app = useApp()

@@ -7,7 +7,7 @@ import { useApp, type Tab } from '../store/useApp'
 import { useT } from '../lib/i18n'
 import { DataGrid } from '../components/DataGrid'
 import { Button, Select, cx } from '../components/ui/primitives'
-import type { QueryResult } from '../../../shared/types'
+import type { QueryResult } from '@/lib/mygo'
 
 export function SqlEditorScreen({ tab }: { tab: Tab }): React.JSX.Element {
   const app = useApp()

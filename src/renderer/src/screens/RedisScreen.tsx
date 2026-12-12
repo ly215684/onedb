@@ -3,7 +3,7 @@ import { RefreshCw, Trash2, Hash, Search, Save, KeyRound } from 'lucide-react'
 import { useApp, type Tab } from '../store/useApp'
 import { useT } from '../lib/i18n'
 import { Button, Badge, cx } from '../components/ui/primitives'
-import type { RedisKeyInfo, RedisValue } from '../../../shared/types'
+import type { RedisKeyInfo, RedisValue } from '@/lib/mygo'
 
 const TYPE_COLOR: Record<string, string> = {
   string: 'var(--db-redis)',
@@ -171,7 +171,7 @@ export function RedisScreen({ tab }: { tab: Tab }): React.JSX.Element {
                   className="h-full min-h-40 w-full resize-none rounded-md border border-line bg-code-bg p-3 font-code text-xs text-code-fg outline-none focus:border-accent"
                 />
               ) : (
-                <ValueView value={detail.value} />
+                <ValueView value={detail.value as Record<string, string> | string | string[]} />
               )}
             </div>
           </>

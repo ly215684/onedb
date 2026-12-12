@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AppSettings, ConnectionConfig, DbType, UpdateState } from '../../../shared/types'
+import type { AppSettings, ConnectionConfig, DbType, UpdateState } from '@/lib/mygo'
 import { uid } from '../lib/dbMeta'
 
 export type TabKind = 'home' | 'sql' | 'data' | 'mongo' | 'redis' | 'structure' | 'er' | 'settings'
@@ -119,13 +119,9 @@ export const useApp = create<AppState>((set, get) => ({
         const zh = get().settings.language === 'zh'
         get().toast(
           'info',
-          s.portable
-            ? zh
-              ? `发现新版本 v${s.latestVersion}，便携版请从 GitHub Releases 下载安装包`
-              : `New version v${s.latestVersion} available — download the installer from GitHub Releases`
-            : zh
-              ? `发现新版本 v${s.latestVersion}，可在设置中下载更新`
-              : `New version v${s.latestVersion} available — download it in Settings`
+          zh
+            ? `发现新版本 v${s.latestVersion}，可在设置中下载更新`
+            : `New version v${s.latestVersion} available — download it in Settings`
         )
       }
     })

@@ -6,7 +6,7 @@ import { Button, cx, Badge } from '../components/ui/primitives'
 import { Pagination } from '../components/ui/Pagination'
 import { useColumnSelect } from '../components/useColumnSelect'
 import { fmtCell } from '../lib/dbMeta'
-import type { PendingChange, TableSchema } from '../../../shared/types'
+import type { PendingChange, TableSchema } from '@/lib/mygo'
 
 function quoteIdent(name: string, type: string): string {
   if (type === 'mysql') return '`' + name.replace(/`/g, '``') + '`'

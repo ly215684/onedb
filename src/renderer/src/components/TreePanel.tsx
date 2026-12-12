@@ -23,7 +23,7 @@ import {
 import { isOnline, useApp } from '../store/useApp'
 import { DB_META, dbColor } from '../lib/dbMeta'
 import { useT, useShowDbColor } from '../lib/i18n'
-import type { ConnectionConfig, DbType } from '../../../shared/types'
+import type { ConnectionConfig, DbType } from '@/lib/mygo'
 import { cx, IconButton } from './ui/primitives'
 import { ContextMenu, type MenuEntry } from './ui/ContextMenu'
 import { ConfirmDialog, PromptDialog } from './ui/dialogs'

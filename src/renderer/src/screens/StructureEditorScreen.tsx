@@ -3,7 +3,7 @@ import { Wrench, Plus, Trash2, Upload, RotateCcw, KeyRound, Hash, Link2 } from '
 import { useApp, type Tab } from '../store/useApp'
 import { useT } from '../lib/i18n'
 import { Button, Toggle, Badge, Modal, cx } from '../components/ui/primitives'
-import type { ColumnDef, TableSchema } from '../../../shared/types'
+import type { ColumnDef, TableSchema } from '@/lib/mygo'
 
 type SubTab = 'fields' | 'indexes' | 'fks'
 
