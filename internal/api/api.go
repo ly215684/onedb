@@ -2,6 +2,8 @@
 package api
 
 import (
+	"github.com/egoist/mygo"
+
 	"github.com/ly215684/onedb/internal/db"
 	"github.com/ly215684/onedb/internal/store"
 )
@@ -19,6 +21,10 @@ type API struct {
 	Settings *SettingsService
 	App      *AppService
 	Updater  *UpdaterService
+	// Workspace 查询历史与 SQL 片段。
+	Workspace *WorkspaceService
+	// Import CSV / Excel 整表导入。
+	Import *ImportService
 }
 
 // New 创建全部服务。
@@ -37,10 +43,17 @@ func New() *API {
 		Settings: &SettingsService{store: dataStore},
 		App:      &AppService{},
 		Updater:  &UpdaterService{},
+		Workspace: &WorkspaceService{store: dataStore},
+		Import:    &ImportService{manager: manager},
 	}
 }
 
 // Close 释放所有连接。
 func (a *API) Close() {
 	a.Manager.CloseAll()
+}
+
+// SetWindow 把主窗口交给导入服务，供文件对话框作为父窗口。
+func (a *API) SetWindow(win *mygo.Window) {
+	a.Import.win = win
 }

@@ -42,8 +42,11 @@ export function HomeScreen(): React.JSX.Element {
                 className="group flex flex-col items-center gap-2 rounded-lg border border-line bg-surface p-3 transition-all hover:-translate-y-0.5 hover:border-accent hover:shadow-md"
               >
                 <span
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold text-white"
-                  style={{ background: dbColor(type) }}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold"
+                  style={{
+                    background: `color-mix(in srgb, ${dbColor(type)} 16%, transparent)`,
+                    color: dbColor(type)
+                  }}
                 >
                   {DB_META[type].label.slice(0, 1)}
                 </span>
@@ -158,7 +161,7 @@ export function HomeScreen(): React.JSX.Element {
                     )}
                     <div className="ml-auto flex items-center gap-0.5">
                       <button
-                        className="flex h-7 w-7 items-center justify-center rounded text-fg-muted hover:bg-canvas hover:text-fg"
+                        className="flex h-7 w-7 items-center justify-center rounded text-fg-muted hover:bg-chrome-hover hover:text-fg"
                         onClick={() => app.openQuickConnect(c.type, c)}
                         title={t.home.edit}
                       >

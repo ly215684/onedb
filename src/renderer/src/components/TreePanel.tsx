@@ -18,7 +18,13 @@ import {
   Trash2,
   Pencil,
   Eraser,
-  FolderPlus
+  FolderPlus,
+  Star,
+  Eye,
+  Braces,
+  GitCompare,
+  FileUp,
+  ChevronDown
 } from 'lucide-react'
 import { isOnline, useApp } from '../store/useApp'
 import { DB_META, dbColor } from '../lib/dbMeta'
@@ -28,8 +34,23 @@ import { cx, IconButton } from './ui/primitives'
 import { ContextMenu, type MenuEntry } from './ui/ContextMenu'
 import { ConfirmDialog, PromptDialog } from './ui/dialogs'
 import { CreateTableModal } from '../screens/CreateTableModal'
+import { ObjectSearchModal } from '../screens/ObjectSearchModal'
+import { SchemaDiffModal, type DiffTarget } from '../screens/SchemaDiffModal'
+import { ImportModal } from '../screens/ImportModal'
+import { DdlViewer } from './DdlViewer'
 
-type NodeType = 'connection' | 'database' | 'schema' | 'table' | 'collection' | 'keyspace' | 'key' | 'index'
+type ObjectGroup = 'view' | 'procedure' | 'function' | 'trigger'
+type NodeType =
+  | 'connection'
+  | 'database'
+  | 'schema'
+  | 'table'
+  | 'collection'
+  | 'keyspace'
+  | 'key'
+  | 'index'
+  | 'group'
+  | 'object'
 
 interface RawNode {
   key: string
@@ -40,6 +61,8 @@ interface RawNode {
   database?: string
   schema?: string
   redisDb?: number
+  group?: ObjectGroup
+  objectDetail?: string
 }
 
 const REDIS_DBS = Array.from({ length: 16 }, (_, i) => i)
@@ -68,10 +91,14 @@ function nodeIcon(n: RawNode, open: boolean, showColor: boolean, online = true):
       return <KeyRound size={13} className="text-warn" />
     case 'index':
       return <Hash size={13} className="text-fg-muted" />
+    case 'group':
+      return <Layers size={13} className="text-fg-muted" />
+    case 'object':
+      return n.group === 'view' ? <Eye size={13} className="text-info" /> : <Braces size={13} className="text-warn" />
   }
 }
 
-export function TreePanel(): React.JSX.Element {
+export function TreePanel({ width = 280 }: { width?: number }): React.JSX.Element {
   const app = useApp()
   const tx = useT()
   const showColor = useShowDbColor()
@@ -95,6 +122,38 @@ export function TreePanel(): React.JSX.Element {
     onSubmit: (value: string) => Promise<void>
   } | null>(null)
   const [createTableNode, setCreateTableNode] = useState<RawNode | null>(null)
+  const [objectSearch, setObjectSearch] = useState(false)
+  const [ddlView, setDdlView] = useState<{ title: string; text: string; loading?: boolean } | null>(null)
+  const [diffTab, setDiffTab] = useState<DiffTarget | null>(null)
+  const [importTarget, setImportTarget] = useState<RawNode | null>(null)
+
+  const groupLabel = (group: ObjectGroup): string => {
+    switch (group) {
+      case 'view':
+        return tx.objects.views
+      case 'procedure':
+        return tx.objects.procedures
+      case 'function':
+        return tx.objects.functions
+      default:
+        return tx.objects.triggers
+    }
+  }
+
+  const groupNodes = (n: RawNode): RawNode[] => {
+    const groups: ObjectGroup[] =
+      n.dbType === 'sqlite' ? ['view', 'trigger'] : ['view', 'procedure', 'function', 'trigger']
+    return groups.map((group) => ({
+      key: `${n.key}:g:${group}`,
+      label: groupLabel(group),
+      type: 'group' as const,
+      connectionId: n.connectionId,
+      dbType: n.dbType,
+      database: n.database,
+      schema: n.schema,
+      group
+    }))
+  }
 
   const setLoad = (key: string, on: boolean): void => {
     setLoading((prev) => {
@@ -154,25 +213,45 @@ export function TreePanel(): React.JSX.Element {
           }))
         }
         const tbls = await window.onedb.tree.tables(id, n.database!)
-        return tbls.map((tb) => ({
-          key: `${id}:tb:${n.database}::${tb}`,
-          label: tb,
-          type: 'table' as const,
-          connectionId: id,
-          dbType: t,
-          database: n.database
-        }))
+        return [
+          ...tbls.map((tb) => ({
+            key: `${id}:tb:${n.database}::${tb}`,
+            label: tb,
+            type: 'table' as const,
+            connectionId: id,
+            dbType: t,
+            database: n.database
+          })),
+          ...groupNodes(n)
+        ]
       }
       if (n.type === 'schema') {
         const tbls = await window.onedb.tree.tables(id, n.database!, n.schema)
-        return tbls.map((tb) => ({
-          key: `${id}:tb:${n.database}:${n.schema}:${tb}`,
-          label: tb,
-          type: 'table' as const,
+        return [
+          ...tbls.map((tb) => ({
+            key: `${id}:tb:${n.database}:${n.schema}:${tb}`,
+            label: tb,
+            type: 'table' as const,
+            connectionId: id,
+            dbType: t,
+            database: n.database,
+            schema: n.schema
+          })),
+          ...groupNodes(n)
+        ]
+      }
+      if (n.type === 'group' && n.group) {
+        const objects = await window.onedb.tree.objects(id, n.database!, n.schema, n.group)
+        return objects.map((o) => ({
+          key: `${n.key}:o:${o.name}`,
+          label: o.name,
+          type: 'object' as const,
           connectionId: id,
           dbType: t,
           database: n.database,
-          schema: n.schema
+          schema: o.schema ?? n.schema,
+          group: n.group,
+          objectDetail: o.detail
         }))
       }
       if (n.type === 'keyspace') {
@@ -388,6 +467,30 @@ export function TreePanel(): React.JSX.Element {
     }
   }
 
+  async function openObject(n: RawNode): Promise<void> {
+    if (!n.group) return
+    if (n.group === 'view') {
+      app.openTab({
+        kind: 'data',
+        title: n.label,
+        connectionId: n.connectionId,
+        dbType: n.dbType,
+        database: n.database,
+        schema: n.schema,
+        table: n.label
+      })
+      return
+    }
+    setDdlView({ title: n.label, text: '', loading: true })
+    try {
+      const text = await window.onedb.sql.objectDDL(n.connectionId, n.database!, n.schema, n.group, n.label)
+      setDdlView({ title: n.label, text })
+    } catch (e) {
+      setDdlView(null)
+      app.toast('error', (e as Error).message)
+    }
+  }
+
   function openMenu(e: React.MouseEvent, entries: MenuEntry[]): void {
     e.preventDefault()
     e.stopPropagation()
@@ -397,7 +500,17 @@ export function TreePanel(): React.JSX.Element {
 
   function connectionMenu(conn: ConnectionConfig): MenuEntry[] {
     const online = isOnline(app.connected, conn.id)
-    const entries: MenuEntry[] = []
+    const pinned = (app.settings.pinnedConnections ?? []).includes(conn.id)
+    const entries: MenuEntry[] = [
+      {
+        label: pinned ? tx.nav.unpin : tx.nav.pin,
+        icon: <Star size={13} />,
+        onSelect: () => {
+          setMenu(null)
+          void app.togglePinned(conn.id)
+        }
+      }
+    ]
     if (online && (conn.type === 'mysql' || conn.type === 'postgres')) {
       entries.push({
         label: tx.menu.newDatabase,
@@ -536,6 +649,27 @@ export function TreePanel(): React.JSX.Element {
             })
           }
         },
+        {
+          label: tx.data.import,
+          icon: <FileUp size={13} />,
+          onSelect: () => {
+            setMenu(null)
+            setImportTarget(n)
+          }
+        },
+        {
+          label: tx.diff.title,
+          icon: <GitCompare size={13} />,
+          onSelect: () => {
+            setMenu(null)
+            setDiffTab({
+              connectionId: n.connectionId,
+              database: n.database,
+              schema: n.schema,
+              table: n.label
+            })
+          }
+        },
         { separator: true },
         {
           label: tx.menu.truncateTable,
@@ -639,6 +773,64 @@ export function TreePanel(): React.JSX.Element {
       ]
     }
 
+    if (n.type === 'object' && n.group) {
+      const group = n.group
+      const entries: MenuEntry[] = []
+      if (group === 'view') {
+        entries.push({
+          label: tx.objects.viewData,
+          icon: <Eye size={13} />,
+          onSelect: () => {
+            setMenu(null)
+            void openObject(n)
+          }
+        })
+      }
+      entries.push({
+        label: tx.objects.ddl,
+        icon: <Braces size={13} />,
+        onSelect: () => {
+          setMenu(null)
+          void openObject(n)
+        }
+      })
+      entries.push({ separator: true })
+      entries.push({
+        label: tx.objects.drop,
+        icon: <Trash2 size={13} />,
+        danger: true,
+        onSelect: () => {
+          setMenu(null)
+          setConfirmState({
+            title: tx.objects.drop,
+            message: tx.objects.confirmDrop.replace('{kind}', groupLabel(group)).replace('{name}', n.label),
+            confirmText: tx.objects.drop,
+            danger: true,
+            action: async () => {
+              await window.onedb.sql.dropObject(n.connectionId, n.database!, n.schema, group, n.label)
+              app.toast('success', `${tx.menu.dropped}: ${n.label}`)
+              invalidate(n.key.slice(0, n.key.lastIndexOf(':o:')))
+              await reload(parentOf(n))
+            }
+          })
+        }
+      })
+      return entries
+    }
+
+    if (n.type === 'group') {
+      return [
+        {
+          label: tx.common.refresh,
+          icon: <RefreshCw size={13} />,
+          onSelect: () => {
+            setMenu(null)
+            void reload(n, { expand: true })
+          }
+        }
+      ]
+    }
+
     return []
   }
 
@@ -646,11 +838,14 @@ export function TreePanel(): React.JSX.Element {
     const open = expanded.has(n.key)
     const loadingKids = loading.has(n.key)
     const kids = children[n.key]
-    const expandable = n.type !== 'table' && n.type !== 'collection' && n.type !== 'key' && n.type !== 'index'
+    const expandable =
+      n.type !== 'table' && n.type !== 'collection' && n.type !== 'key' && n.type !== 'index' && n.type !== 'object'
     const filtered = query.trim() && !n.label.toLowerCase().includes(query.trim().toLowerCase())
 
     const click = (): void => {
-      if (n.type === 'table' || n.type === 'collection' || n.type === 'key') {
+      if (n.type === 'object') {
+        void openObject(n)
+      } else if (n.type === 'table' || n.type === 'collection' || n.type === 'key') {
         openLeaf(n)
       } else if (n.type === 'keyspace') {
         openLeaf(n)
@@ -675,7 +870,7 @@ export function TreePanel(): React.JSX.Element {
       <div key={n.key}>
         <div
           className={cx(
-            'group flex h-[var(--h-tree)] cursor-pointer items-center gap-1.5 rounded pr-1.5 text-[13px] hover:bg-canvas',
+            'group flex h-[var(--h-tree)] cursor-pointer items-center gap-1.5 rounded pr-1.5 text-[13px] hover:bg-chrome-hover',
             filtered && 'opacity-30'
           )}
           style={{ paddingLeft: depth * 14 + 6 }}
@@ -695,6 +890,7 @@ export function TreePanel(): React.JSX.Element {
           </span>
           <span className="flex shrink-0 items-center">{nodeIcon(n, open, showColor)}</span>
           <span className="truncate text-fg">{n.label}</span>
+          {n.objectDetail && <span className="ml-1 shrink-0 truncate text-[11px] text-fg-faint">{n.objectDetail}</span>}
 
           {/* 悬停快捷操作 */}
           <span className="ml-auto hidden shrink-0 items-center gap-0.5 group-hover:flex">
@@ -742,9 +938,69 @@ export function TreePanel(): React.JSX.Element {
     )
   }
 
+  const matchQuery = (name: string): boolean =>
+    !query.trim() || name.toLowerCase().includes(query.trim().toLowerCase())
+  const pinnedIds = app.settings.pinnedConnections ?? []
+  const pinnedConns = pinnedIds
+    .map((id) => app.connections.find((c) => c.id === id))
+    .filter((c): c is ConnectionConfig => !!c && matchQuery(c.name))
+  const recentIds = app.recentConnections.filter((id) => !pinnedIds.includes(id))
+  const recentConns = recentIds
+    .map((id) => app.connections.find((c) => c.id === id))
+    .filter((c): c is ConnectionConfig => !!c && matchQuery(c.name))
+    .slice(0, 5)
+  const restConns = app.connections.filter(
+    (c) => !pinnedIds.includes(c.id) && !recentIds.includes(c.id) && matchQuery(c.name)
+  )
+
+  const renderConnection = (conn: ConnectionConfig): ReactNode => {
+    const n: RawNode = {
+      key: `c:${conn.id}`,
+      label: conn.name,
+      type: 'connection',
+      connectionId: conn.id,
+      dbType: conn.type
+    }
+    const open = expanded.has(n.key)
+    const online = isOnline(app.connected, conn.id)
+    const kids = children[n.key]
+    return (
+      <div key={conn.id}>
+        <div
+          className="group flex h-[var(--h-tree)] cursor-pointer items-center gap-1.5 rounded pr-1 text-[13px] hover:bg-chrome-hover"
+          style={{ paddingLeft: 6 }}
+          onClick={() => void onConnection(conn)}
+          onContextMenu={(e) => openMenu(e, connectionMenu(conn))}
+        >
+          <ChevronRight size={13} className={cx('shrink-0 text-fg-faint transition-transform', open && 'rotate-90')} />
+          {nodeIcon(n, open, showColor, online)}
+          {pinnedIds.includes(conn.id) && <Star size={11} className="shrink-0 text-warn" />}
+          <span className={cx('truncate font-medium', online ? 'text-fg' : 'text-fg-muted')}>{conn.name}</span>
+          <span className="ml-auto hidden shrink-0 items-center gap-0.5 group-hover:flex">
+            {online ? (
+              <MiniAct
+                title={tx.home.disconnect}
+                onClick={() => {
+                  void app.disconnect(conn.id)
+                }}
+              >
+                <Power size={12} />
+              </MiniAct>
+            ) : (
+              <MiniAct title={tx.home.connect} onClick={() => void onConnection(conn)}>
+                <PlugZap size={12} />
+              </MiniAct>
+            )}
+          </span>
+        </div>
+        {open && kids && kids.map((k) => renderRow(k, 1))}
+      </div>
+    )
+  }
+
   return (
     <>
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-line bg-surface">
+      <aside className="flex shrink-0 flex-col border-r border-line bg-surface" style={{ width }}>
       <div className="flex items-center justify-between px-3 pt-2.5 pb-1.5">
         <span className="text-xs font-semibold uppercase tracking-wider text-fg-muted">{tx.nav.explorer}</span>
         <IconButton className="h-6 w-6" title={tx.nav.newConnection} onClick={() => app.openQuickConnect()}>
@@ -760,6 +1016,13 @@ export function TreePanel(): React.JSX.Element {
             placeholder={tx.nav.filter}
             className="w-full bg-transparent text-xs text-fg outline-none placeholder:text-fg-faint"
           />
+          <button
+            title={tx.nav.objectSearch}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-faint hover:bg-accent-soft hover:text-accent"
+            onClick={() => setObjectSearch(true)}
+          >
+            <Braces size={12} />
+          </button>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-3">
@@ -773,54 +1036,18 @@ export function TreePanel(): React.JSX.Element {
             </div>
           </div>
         )}
-        {app.connections
-          .filter((c) => !query.trim() || c.name.toLowerCase().includes(query.trim().toLowerCase()))
-          .map((conn) => {
-            const n: RawNode = {
-              key: `c:${conn.id}`,
-              label: conn.name,
-              type: 'connection',
-              connectionId: conn.id,
-              dbType: conn.type
-            }
-            const open = expanded.has(n.key)
-            const online = isOnline(app.connected, conn.id)
-            const kids = children[n.key]
-            return (
-              <div key={conn.id}>
-                <div
-                  className="group flex h-[var(--h-tree)] cursor-pointer items-center gap-1.5 rounded pr-1 text-[13px] hover:bg-canvas"
-                  style={{ paddingLeft: 6 }}
-                  onClick={() => void onConnection(conn)}
-                  onContextMenu={(e) => openMenu(e, connectionMenu(conn))}
-                >
-                  <ChevronRight
-                    size={13}
-                    className={cx('shrink-0 text-fg-faint transition-transform', open && 'rotate-90')}
-                  />
-                  {nodeIcon(n, open, showColor, online)}
-                  <span className={cx('truncate font-medium', online ? 'text-fg' : 'text-fg-muted')}>{conn.name}</span>
-                  <span className="ml-auto hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                    {online ? (
-                      <MiniAct
-                        title={tx.home.disconnect}
-                        onClick={() => {
-                          void app.disconnect(conn.id)
-                        }}
-                      >
-                        <Power size={12} />
-                      </MiniAct>
-                    ) : (
-                      <MiniAct title={tx.home.connect} onClick={() => void onConnection(conn)}>
-                        <PlugZap size={12} />
-                      </MiniAct>
-                    )}
-                  </span>
-                </div>
-                {open && kids && kids.map((k) => renderRow(k, 1))}
-              </div>
-            )
-          })}
+        {recentConns.length > 0 && (
+          <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">{tx.nav.recent}</div>
+        )}
+        {recentConns.map(renderConnection)}
+        {pinnedConns.length > 0 && (
+          <div className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">{tx.nav.pinned}</div>
+        )}
+        {pinnedConns.map(renderConnection)}
+        {restConns.length > 0 && pinnedConns.length > 0 && (
+          <div className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-fg-faint">{tx.nav.allConnections}</div>
+        )}
+        {restConns.map(renderConnection)}
       </div>
       </aside>
 
@@ -859,6 +1086,27 @@ export function TreePanel(): React.JSX.Element {
             setCreateTableNode(null)
             app.toast('success', `${tx.menu.created}: ${table}`)
             await reload(parent)
+          }}
+        />
+      )}
+      {objectSearch && <ObjectSearchModal onClose={() => setObjectSearch(false)} />}
+      {ddlView && (
+        <DdlViewer title={ddlView.title} ddl={ddlView.text} loading={ddlView.loading} onClose={() => setDdlView(null)} />
+      )}
+      {diffTab && <SchemaDiffModal target={diffTab} onClose={() => setDiffTab(null)} />}
+      {importTarget && (
+        <ImportModal
+          connectionId={importTarget.connectionId}
+          database={importTarget.database!}
+          schema={importTarget.schema}
+          table={importTarget.label}
+          onClose={() => setImportTarget(null)}
+          onImported={() => {
+            window.dispatchEvent(
+              new CustomEvent('onedb:table-imported', {
+                detail: { connectionId: importTarget.connectionId, database: importTarget.database, table: importTarget.label }
+              })
+            )
           }}
         />
       )}

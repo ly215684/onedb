@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { Sun, Moon, Monitor, Check, Type, Gauge, Languages, Save, Hash, Download, RefreshCw, RotateCcw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Sun, Moon, Monitor, Check, Type, Gauge, Languages, Save, Hash, Download, RefreshCw, RotateCcw, SlidersHorizontal, ListTree, Eraser, Palette } from 'lucide-react'
 import { useApp } from '../store/useApp'
 import { useT } from '../lib/i18n'
+import { THEME_STYLES } from '../lib/themePresets'
 import { Button, Toggle, Select, cx } from '../components/ui/primitives'
-import type { Density, ThemeMode } from '@/lib/mygo'
+import type { Density, ThemeMode, ThemeStyle } from '@/lib/mygo'
 
 const ACCENTS = ['#3A66E2', '#008342', '#CD293C', '#E1A125', '#8A2EDD', '#22A2D9', '#2EB25E', '#F06292']
 
@@ -46,12 +47,56 @@ function Row({ label, desc, children }: { label: string; desc?: string; children
   )
 }
 
+/** 风格缩略预览：嵌套 data-theme + data-style，复用同一份 token，避免色值重复维护 */
+function StylePreview({ style, accent, mode }: { style: ThemeStyle; accent: string; mode: 'light' | 'dark' }): React.JSX.Element {
+  return (
+    <div
+      data-theme={mode}
+      data-style={style}
+      style={{ ['--accent' as string]: accent }}
+      className="overflow-hidden rounded-md border border-line"
+    >
+      <div className="flex h-14">
+        <div className="w-5 shrink-0 border-r border-line bg-chrome px-1 pt-1">
+          <div className="h-1.5 w-3 rounded-sm bg-accent" />
+          <div className="mt-1 h-1 w-3 rounded-sm bg-fg/25" />
+          <div className="mt-1 h-1 w-3 rounded-sm bg-fg/15" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-3 shrink-0 items-center gap-1 border-b border-line bg-chrome px-1">
+            <div className="h-1 w-4 rounded-sm bg-fg/30" />
+            <div className="ml-auto h-1 w-2 rounded-sm bg-fg/20" />
+          </div>
+          <div className="flex-1 bg-surface px-1 pt-1">
+            <div className="h-1 w-8 rounded-sm bg-fg/35" />
+            <div className="mt-1 h-1 w-10 rounded-sm bg-fg/15" />
+            <div className="mt-1.5 flex gap-1">
+              <div className="h-2 w-5 rounded-sm bg-accent" />
+              <div className="h-2 w-4 rounded-sm border border-line bg-surface" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function SettingsScreen(): React.JSX.Element {
   const app = useApp()
   const tx = useT()
   const s = app.settings
   const themeLabel: Record<ThemeMode, string> = { light: tx.settings.light, dark: tx.settings.dark, system: tx.settings.system }
+  const styleLabel: Record<ThemeStyle, string> = { cool: tx.settings.styleCool, warm: tx.settings.styleWarm, contrast: tx.settings.styleContrast }
+  const activeStyle: ThemeStyle = s.themeStyle || 'cool'
   const [saved, setSaved] = useState(false)
+  const [historyCount, setHistoryCount] = useState(0)
+
+  useEffect(() => {
+    window.onedb.workspace
+      .history()
+      .then((list) => setHistoryCount(list.length))
+      .catch(() => {})
+  }, [])
 
   const flash = (): void => {
     setSaved(true)
@@ -103,6 +148,35 @@ export function SettingsScreen(): React.JSX.Element {
                 <span className={cx(s.theme === mode ? 'text-accent' : 'text-fg-muted')}>{THEME_ICONS[mode]}</span>
                 <span className="text-[13px] font-medium text-fg">{themeLabel[mode]}</span>
                 {s.theme === mode && (
+                  <span className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-on-accent">
+                    <Check size={11} />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </Section>
+
+        <Section icon={<Palette size={16} />} title={tx.settings.style} desc={tx.settings.styleDesc}>
+          <div className="grid grid-cols-3 gap-3">
+            {THEME_STYLES.map((st) => (
+              <button
+                key={st.value}
+                onClick={() => update({ themeStyle: st.value, accent: st.accent })}
+                className={cx(
+                  'relative rounded-lg border-2 p-2.5 text-left transition-colors',
+                  activeStyle === st.value ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:border-fg-faint'
+                )}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <StylePreview style={st.value} accent={st.accent} mode="light" />
+                  <StylePreview style={st.value} accent={st.accent} mode="dark" />
+                </div>
+                <div className="mt-2 flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded-full border border-line" style={{ background: st.accent }} />
+                  <span className="text-[13px] font-medium text-fg">{styleLabel[st.value]}</span>
+                </div>
+                {activeStyle === st.value && (
                   <span className="absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-on-accent">
                     <Check size={11} />
                   </span>
@@ -164,6 +238,53 @@ export function SettingsScreen(): React.JSX.Element {
                   options={[20, 50, 100, 200, 500, 1000].map((n) => ({ value: String(n), label: String(n) }))}
                 />
               </div>
+            </Row>
+          </div>
+        </Section>
+
+        <Section icon={<SlidersHorizontal size={16} />} title={tx.settings.layout}>
+          <div className="rounded-lg border border-line bg-surface px-4">
+            <Row label={tx.settings.sidebarWidth}>
+              <span className="font-code text-[12px] text-fg-muted">{s.sidebarWidth}px</span>
+            </Row>
+            <Row label={tx.settings.resultHeight}>
+              <span className="font-code text-[12px] text-fg-muted">{s.resultPaneHeight}%</span>
+            </Row>
+            <Row label={tx.settings.resetLayout}>
+              <Button
+                size="sm"
+                icon={<RotateCcw size={13} />}
+                onClick={() => update({ sidebarWidth: 280, resultPaneHeight: 44 })}
+              >
+                {tx.settings.resetLayout}
+              </Button>
+            </Row>
+          </div>
+        </Section>
+
+        <Section icon={<ListTree size={16} />} title={tx.settings.grid}>
+          <div className="rounded-lg border border-line bg-surface px-4">
+            <Row label={tx.settings.virtualScroll} desc={tx.settings.virtualScrollDesc}>
+              <Toggle checked={s.virtualScroll} onChange={(v) => update({ virtualScroll: v })} />
+            </Row>
+          </div>
+        </Section>
+
+        <Section icon={<Eraser size={16} />} title={tx.settings.history} desc={tx.settings.historyDesc}>
+          <div className="rounded-lg border border-line bg-surface px-4">
+            <Row label={tx.settings.historyCount.replace('{n}', String(historyCount))}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Eraser size={13} />}
+                onClick={async () => {
+                  await window.onedb.workspace.clearHistory()
+                  setHistoryCount(0)
+                  app.toast('success', tx.settings.historyCleared)
+                }}
+              >
+                {tx.settings.clearHistory}
+              </Button>
             </Row>
           </div>
         </Section>

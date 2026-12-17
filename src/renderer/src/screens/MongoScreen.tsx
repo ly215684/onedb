@@ -1,11 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshCw, Plus, Trash2, FileJson, ChevronRight, Search, ChevronDown, Upload, Undo2, Loader2 } from 'lucide-react'
+import { RefreshCw, Plus, Trash2, FileJson, ChevronRight, Search, ChevronDown, Upload, Undo2, Loader2, Pencil, Workflow, Layers, Download } from 'lucide-react'
 import { useApp, type Tab } from '../store/useApp'
 import { useT } from '../lib/i18n'
-import { Button, Modal, cx } from '../components/ui/primitives'
+import { Button, Input, Modal, Toggle, cx } from '../components/ui/primitives'
 import { Pagination } from '../components/ui/Pagination'
 import { useColumnSelect } from '../components/useColumnSelect'
-import type { MongoDoc } from '@/lib/mygo'
+import { DataGrid } from '../components/DataGrid'
+import { ConfirmDialog } from '../components/ui/dialogs'
+import { downloadText } from '../lib/export'
+import type { MongoDoc, MongoIndexDef, QueryResult } from '@/lib/mygo'
 
 export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
   const app = useApp()
@@ -26,6 +29,15 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
   const [draft, setDraft] = useState('{\n  \n}')
   const [editing, setEditing] = useState<{ id: string; field: string; value: string } | null>(null)
   const [pending, setPending] = useState<Record<string, { id: string; field: string; value: string }>>({})
+  const [docEdit, setDocEdit] = useState<{ id: string; raw: string } | null>(null)
+  const [indexesOpen, setIndexesOpen] = useState(false)
+  const [indexes, setIndexes] = useState<MongoIndexDef[]>([])
+  const [dropIndexName, setDropIndexName] = useState<string | null>(null)
+  const [newIndex, setNewIndex] = useState({ keys: '{"field": 1}', unique: false })
+  const [aggregateOpen, setAggregateOpen] = useState(false)
+  const [pipeline, setPipeline] = useState('[{ "$limit": 20 }]')
+  const [aggResult, setAggResult] = useState<QueryResult | null>(null)
+  const [busy, setBusy] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     if (!conn) return
@@ -131,13 +143,56 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
     void load()
   }
 
+  async function saveDoc(): Promise<void> {
+    if (!conn || !docEdit) return
+    try {
+      JSON.parse(docEdit.raw)
+      const n = await window.onedb.mongo.replace(conn.id, db, col, docEdit.id, docEdit.raw)
+      app.toast('success', `${t.mongo.saved} ${n}`)
+      setDocEdit(null)
+      await load()
+    } catch (e) {
+      app.toast('error', (e as Error).message)
+    }
+  }
+
+  async function loadIndexes(): Promise<void> {
+    if (!conn) return
+    setBusy(true)
+    try {
+      setIndexes(await window.onedb.mongo.indexes(conn.id, db, col))
+    } catch (e) {
+      app.toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runAggregate(): Promise<void> {
+    if (!conn) return
+    setBusy(true)
+    try {
+      setAggResult(await window.onedb.mongo.aggregate(conn.id, db, col, pipeline, 500))
+    } catch (e) {
+      app.toast('error', (e as Error).message)
+      setAggResult(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function exportDocs(): void {
+    const text = '[\n' + docs.map((d) => d.raw).join(',\n') + '\n]'
+    downloadText(`${col}-docs`, text, 'json')
+  }
+
   if (!conn) return <div className="p-6 text-sm text-fg-muted">{t.sql.connInvalid}</div>
   // 表头 + 展开列 + 操作列
   const colSpan = columns.length + 3
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-chrome px-3">
         <FileJson size={15} className="text-mongo" />
         <span className="font-code text-[13px] text-fg">
           {db}.{col}
@@ -157,6 +212,23 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
         </div>
         <Button size="sm" variant="ghost" icon={<RefreshCw size={13} className={cx(loading && 'animate-spin')} />} onClick={() => void load()}>
           {t.common.refresh}
+        </Button>
+        <Button size="sm" variant="ghost" icon={<Workflow size={13} />} onClick={() => setAggregateOpen(true)}>
+          {t.mongo.aggregate}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Layers size={13} />}
+          onClick={() => {
+            setIndexesOpen(true)
+            void loadIndexes()
+          }}
+        >
+          {t.mongo.indexes}
+        </Button>
+        <Button size="sm" variant="ghost" icon={<Download size={13} />} onClick={exportDocs}>
+          {t.mongo.export}
         </Button>
         <div className="ml-auto flex items-center gap-1.5">
           {pendingCount > 0 && (
@@ -184,12 +256,12 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
         ) : (
           <table className="w-full border-separate border-spacing-0 text-xs" onContextMenu={colSel.onContextMenu}>
             <thead className="sticky top-0 z-10">
-              <tr className="bg-surface text-left">
-                <th className="w-8 border-b border-line bg-surface" />
+              <tr className="bg-[var(--grid-head-bg)] text-left">
+                <th className="w-8 border-b border-line bg-[var(--grid-head-bg)]" />
                 <th
                   onClick={() => colSel.selectCol(0)}
                   className={cx(
-                    'cursor-pointer select-none whitespace-nowrap border-b border-line bg-surface px-3 py-1.5 font-code font-medium text-fg-muted',
+                    'cursor-pointer select-none whitespace-nowrap border-b border-line bg-[var(--grid-head-bg)] px-3 py-1.5 font-code font-medium text-fg-muted',
                     colSel.selectedCol === 0 && 'bg-accent-soft text-accent'
                   )}
                 >
@@ -200,14 +272,14 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
                     key={`${j}-${k}`}
                     onClick={() => colSel.selectCol(j + 1)}
                     className={cx(
-                      'cursor-pointer select-none whitespace-nowrap border-b border-line bg-surface px-3 py-1.5 font-code font-medium text-fg-muted',
+                      'cursor-pointer select-none whitespace-nowrap border-b border-line bg-[var(--grid-head-bg)] px-3 py-1.5 font-code font-medium text-fg-muted',
                       colSel.selectedCol === j + 1 && 'bg-accent-soft text-accent'
                     )}
                   >
                     {k}
                   </th>
                 ))}
-                <th className="w-10 border-b border-line bg-surface" />
+                <th className="w-10 border-b border-line bg-[var(--grid-head-bg)]" />
               </tr>
             </thead>
             <tbody>
@@ -279,6 +351,16 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
                     {open && (
                       <tr className="border-b border-line">
                         <td colSpan={colSpan} className="bg-code-bg p-0">
+                          <div className="flex items-center justify-end gap-1 border-b border-line px-2 py-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon={<Pencil size={12} />}
+                              onClick={() => setDocEdit({ id: d._id, raw: d.raw })}
+                            >
+                              {t.mongo.editDoc}
+                            </Button>
+                          </div>
                           <pre className="max-h-80 overflow-auto p-3 font-code text-xs text-code-fg">{d.raw}</pre>
                         </td>
                       </tr>
@@ -292,7 +374,7 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
       </div>
 
       {/* 分页 */}
-      <div className="flex h-11 shrink-0 items-center border-t border-line bg-raised px-3">
+      <div className="flex h-11 shrink-0 items-center border-t border-line bg-chrome px-3">
         <Pagination
           page={page}
           pageSize={pageSize}
@@ -328,6 +410,130 @@ export function MongoScreen({ tab }: { tab: Tab }): React.JSX.Element {
             spellCheck={false}
           />
         </Modal>
+      )}
+
+      {docEdit && (
+        <Modal
+          title={`${t.mongo.editDoc} · ${docEdit.id}`}
+          onClose={() => setDocEdit(null)}
+          width={720}
+          footer={
+            <>
+              <Button onClick={() => setDocEdit(null)}>{t.common.cancel}</Button>
+              <Button variant="primary" onClick={() => void saveDoc()}>
+                {t.mongo.saveDoc}
+              </Button>
+            </>
+          }
+        >
+          <textarea
+            value={docEdit.raw}
+            onChange={(e) => setDocEdit({ ...docEdit, raw: e.target.value })}
+            className="h-80 w-full resize-none rounded-md border border-line bg-code-bg p-3 font-code text-xs text-code-fg outline-none focus:border-accent"
+            spellCheck={false}
+          />
+        </Modal>
+      )}
+
+      {indexesOpen && (
+        <Modal
+          title={`${t.mongo.indexes} · ${col}`}
+          onClose={() => setIndexesOpen(false)}
+          width={640}
+          footer={<Button onClick={() => setIndexesOpen(false)}>{t.common.close}</Button>}
+        >
+          <div className="mb-3 overflow-hidden rounded-md border border-line">
+            {indexes.length === 0 ? (
+              <div className="p-4 text-center text-xs text-fg-faint">{t.mongo.noIndexes}</div>
+            ) : (
+              indexes.map((idx) => (
+                <div key={idx.name} className="flex items-center gap-2 border-b border-line-soft px-3 py-1.5 text-xs last:border-0">
+                  <span className="font-code text-fg">{idx.name}</span>
+                  {idx.unique && <span className="rounded bg-accent-soft px-1 text-[10px] text-accent">{t.mongo.unique}</span>}
+                  <span className="truncate font-code text-fg-faint">{idx.keys}</span>
+                  {idx.name !== '_id_' && (
+                    <button className="ml-auto text-fg-faint hover:text-bad" onClick={() => setDropIndexName(idx.name)}>
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <div className="mb-1 text-[11px] text-fg-muted">{t.mongo.indexKeys}</div>
+              <Input value={newIndex.keys} onChange={(e) => setNewIndex({ ...newIndex, keys: e.target.value })} />
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <span className="text-[11px] text-fg-muted">{t.mongo.unique}</span>
+              <Toggle checked={newIndex.unique} onChange={(v) => setNewIndex({ ...newIndex, unique: v })} />
+            </div>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={async () => {
+                if (!conn) return
+                try {
+                  await window.onedb.mongo.createIndex(conn.id, db, col, newIndex.keys, newIndex.unique)
+                  app.toast('success', t.mongo.createIndex)
+                  await loadIndexes()
+                } catch (e) {
+                  app.toast('error', (e as Error).message)
+                }
+              }}
+            >
+              {t.mongo.createIndex}
+            </Button>
+          </div>
+        </Modal>
+      )}
+
+      {aggregateOpen && (
+        <Modal
+          title={`${t.mongo.aggregate} · ${col}`}
+          onClose={() => setAggregateOpen(false)}
+          width={900}
+          footer={
+            <>
+              <Button onClick={() => setAggregateOpen(false)}>{t.common.close}</Button>
+              <Button variant="primary" icon={busy ? <Loader2 size={13} className="animate-spin" /> : <Workflow size={13} />} onClick={() => void runAggregate()} disabled={busy}>
+                {t.mongo.runAggregate}
+              </Button>
+            </>
+          }
+        >
+          <div className="mb-1 text-[11px] text-fg-muted">{t.mongo.pipeline}</div>
+          <textarea
+            value={pipeline}
+            placeholder={t.mongo.pipelinePh}
+            onChange={(e) => setPipeline(e.target.value)}
+            className="h-32 w-full resize-none rounded-md border border-line bg-code-bg p-3 font-code text-xs text-code-fg outline-none focus:border-accent"
+            spellCheck={false}
+          />
+          <div className="mt-3 h-72 overflow-hidden rounded-md border border-line">
+            {aggResult ? (
+              <DataGrid columns={aggResult.columns} rows={aggResult.rows} resizable storageKey={`onedb.colw.agg.${col}`} />
+            ) : (
+              <div className="flex h-full items-center justify-center text-xs text-fg-faint">{t.sql.emptyResult}</div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      {dropIndexName && conn && (
+        <ConfirmDialog
+          title={t.mongo.dropIndex}
+          message={t.mongo.dropIndexConfirm.replace('{name}', dropIndexName)}
+          confirmText={t.mongo.dropIndex}
+          danger
+          onConfirm={async () => {
+            await window.onedb.mongo.dropIndex(conn.id, db, col, dropIndexName)
+            setDropIndexName(null)
+            await loadIndexes()
+          }}
+          onClose={() => setDropIndexName(null)}
+        />
       )}
 
       {colSel.menu}

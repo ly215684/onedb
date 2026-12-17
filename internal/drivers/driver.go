@@ -26,6 +26,21 @@ type RelationalDriver interface {
 	// RunBatch 在同一事务内依次执行 DML 语句，返回受影响行数总和。
 	RunBatch(ctx context.Context, db, schema string, statements []string) (int64, error)
 
+	// ListObjects 列出指定类别的数据库对象。
+	ListObjects(ctx context.Context, db, schema string, kind model.ObjectKind) ([]model.DbObject, error)
+	// GetObjectDDL 返回对象定义语句。
+	GetObjectDDL(ctx context.Context, db, schema string, kind model.ObjectKind, name string) (string, error)
+	// DropObject 删除一个数据库对象。
+	DropObject(ctx context.Context, db, schema string, kind model.ObjectKind, name string) error
+	// Explain 返回执行计划结果。
+	Explain(ctx context.Context, db, schema, statement string) (model.QueryResult, error)
+	// SearchObjects 按关键字搜索表与列。
+	SearchObjects(ctx context.Context, db, schema, keyword string) ([]model.DbObject, error)
+	// Catalog 返回表与列元数据，用于编辑补全。
+	Catalog(ctx context.Context, db, schema string) (model.Catalog, error)
+	// ExecDDL 依次执行 DDL 语句（DDL 不开启事务）。
+	ExecDDL(ctx context.Context, db, schema string, statements []string) error
+
 	CreateDatabase(ctx context.Context, name string) error
 	DropDatabase(ctx context.Context, name string) error
 	CreateTable(ctx context.Context, db, schema string, spec model.CreateTableSpec) error

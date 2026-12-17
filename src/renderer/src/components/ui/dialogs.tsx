@@ -8,6 +8,7 @@ export function ConfirmDialog({
   message,
   confirmText,
   danger,
+  body,
   onConfirm,
   onClose
 }: {
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   message: string
   confirmText?: string
   danger?: boolean
+  body?: React.ReactNode
   onConfirm: () => Promise<void>
   onClose: () => void
 }): React.JSX.Element {
@@ -56,6 +58,7 @@ export function ConfirmDialog({
       }
     >
       <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-fg-muted">{message}</p>
+      {body && <div className="mt-3">{body}</div>}
       {error && <div className="mt-3 rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-xs text-bad">{error}</div>}
     </Modal>
   )

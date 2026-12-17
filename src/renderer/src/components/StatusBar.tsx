@@ -9,7 +9,7 @@ export function StatusBar(): React.JSX.Element {
   const active = tabs.find((x) => x.id === activeTabId)
 
   return (
-    <footer className="flex h-7 shrink-0 items-center justify-between border-t border-line bg-surface px-3 text-[11px] text-fg-muted">
+    <footer className="flex h-7 shrink-0 items-center justify-between border-t border-line bg-chrome px-3 text-[11px] text-fg-muted">
       <div className="flex items-center gap-4">
         <span className="flex items-center gap-1.5">
           <Wifi size={12} /> {onlineCount}/{connections.length} {t.status.onlineCount}

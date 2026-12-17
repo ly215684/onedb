@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useApp, useActiveTab } from './store/useApp'
 import { useT } from './lib/i18n'
 import { TitleBar } from './components/TitleBar'
@@ -7,6 +7,8 @@ import { TreePanel } from './components/TreePanel'
 import { TabBar } from './components/TabBar'
 import { StatusBar } from './components/StatusBar'
 import { Toaster } from './components/Toaster'
+import { ResizeHandle } from './components/ResizeHandle'
+import { CommandPalette } from './components/CommandPalette'
 import { QuickConnectModal } from './screens/QuickConnectModal'
 import { HomeScreen } from './screens/HomeScreen'
 import { SqlEditorScreen } from './screens/SqlEditorScreen'
@@ -44,11 +46,24 @@ export default function App(): React.JSX.Element {
   const ready = useApp((s) => s.ready)
   const quick = useApp((s) => s.quickConnect)
   const themeMode = useApp((s) => s.settings.theme)
+  const savedSidebarWidth = useApp((s) => s.settings.sidebarWidth)
+  const saveSettings = useApp((s) => s.saveSettings)
+  const tabs = useApp((s) => s.tabs)
+  const activeTabId = useApp((s) => s.activeTabId)
+  const closeTab = useApp((s) => s.closeTab)
+  const setActiveTab = useApp((s) => s.setActiveTab)
+  const reopenClosedTab = useApp((s) => s.reopenClosedTab)
   const t = useT()
+  const [palette, setPalette] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState(savedSidebarWidth || 280)
 
   useEffect(() => {
     void init()
   }, [init])
+
+  useEffect(() => {
+    setSidebarWidth(savedSidebarWidth || 280)
+  }, [savedSidebarWidth])
 
   // 跟随系统：监听主题变化
   useEffect(() => {
@@ -62,6 +77,41 @@ export default function App(): React.JSX.Element {
     return () => mq.removeEventListener('change', handler)
   }, [themeMode])
 
+  // 全局快捷键
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPalette((v) => !v)
+        return
+      }
+      // 输入框内不拦截其他快捷键
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (mod && e.key.toLowerCase() === 'w') {
+        e.preventDefault()
+        closeTab(useApp.getState().activeTabId)
+        return
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault()
+        reopenClosedTab()
+        return
+      }
+      if (mod && e.key === 'Tab') {
+        e.preventDefault()
+        const list = useApp.getState().tabs
+        if (list.length < 2) return
+        const idx = list.findIndex((x) => x.id === useApp.getState().activeTabId)
+        const next = (idx + (e.shiftKey ? -1 : 1) + list.length) % list.length
+        setActiveTab(list[next].id)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [closeTab, reopenClosedTab, setActiveTab, tabs, activeTabId])
+
   if (!ready) {
     return (
       <div className="flex h-full items-center justify-center bg-canvas text-sm text-fg-muted">{t.common.starting}</div>
@@ -73,7 +123,16 @@ export default function App(): React.JSX.Element {
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <IconRail />
-        <TreePanel />
+        <TreePanel width={sidebarWidth} />
+        <ResizeHandle
+          axis="x"
+          size={sidebarWidth}
+          min={200}
+          max={520}
+          defaultValue={280}
+          onChange={setSidebarWidth}
+          onCommit={(w) => void saveSettings({ sidebarWidth: w })}
+        />
         <main className="flex min-w-0 flex-1 flex-col">
           <TabBar />
           <div className="min-h-0 flex-1 overflow-hidden bg-canvas">
@@ -84,6 +143,7 @@ export default function App(): React.JSX.Element {
       <StatusBar />
       <Toaster />
       {quick.open && <QuickConnectModal />}
+      {palette && <CommandPalette onClose={() => setPalette(false)} />}
     </div>
   )
 }

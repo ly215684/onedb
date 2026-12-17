@@ -61,3 +61,28 @@ func (s *MongoService) RenameCollection(ctx context.Context, id string, database
 func (s *MongoService) DropDatabase(ctx context.Context, id string, database string) error {
 	return s.manager.DropDatabase(ctx, id, database)
 }
+
+// Replace 整体替换文档。
+func (s *MongoService) Replace(ctx context.Context, id string, database string, collection string, docID string, docJSON string) (int64, error) {
+	return s.manager.MongoReplace(ctx, id, database, collection, docID, docJSON)
+}
+
+// Indexes 列出索引。
+func (s *MongoService) Indexes(ctx context.Context, id string, database string, collection string) ([]model.MongoIndexDef, error) {
+	return s.manager.MongoIndexes(ctx, id, database, collection)
+}
+
+// CreateIndex 创建索引。
+func (s *MongoService) CreateIndex(ctx context.Context, id string, database string, collection string, keysJSON string, unique bool) error {
+	return s.manager.MongoCreateIndex(ctx, id, database, collection, keysJSON, unique)
+}
+
+// DropIndex 删除索引。
+func (s *MongoService) DropIndex(ctx context.Context, id string, database string, collection string, name string) error {
+	return s.manager.MongoDropIndex(ctx, id, database, collection, name)
+}
+
+// Aggregate 执行聚合管道。
+func (s *MongoService) Aggregate(ctx context.Context, id string, database string, collection string, pipelineJSON string, limit int) (model.QueryResult, error) {
+	return s.manager.MongoAggregate(ctx, id, database, collection, pipelineJSON, limit)
+}

@@ -16,6 +16,8 @@ export interface Tab {
   collection?: string
   redisDb?: number
   key?: string
+  /** 打开 SQL 标签时预填的语句 */
+  sqlText?: string
   closable: boolean
 }
 
@@ -27,13 +29,18 @@ export interface Toast {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
+  themeStyle: 'cool',
   accent: '#3A66E2',
   density: 'comfy',
   language: 'zh',
   editorLigatures: true,
   showDbColorLabels: true,
   defaultLimit: 200,
-  defaultPageSize: 100
+  defaultPageSize: 100,
+  sidebarWidth: 280,
+  resultPaneHeight: 44,
+  pinnedConnections: [],
+  virtualScroll: true
 }
 
 interface AppState {
@@ -45,6 +52,8 @@ interface AppState {
   connected: Record<string, string | undefined> // id -> serverVersion
   tabs: Tab[]
   activeTabId: string
+  closedTabs: Tab[]
+  recentConnections: string[]
   quickConnect: { open: boolean; editing: ConnectionConfig | null; presetType: DbType | null }
   toasts: Toast[]
   update: UpdateState
@@ -63,6 +72,10 @@ interface AppState {
 
   openTab: (t: Omit<Tab, 'id' | 'closable'> & { id?: string; closable?: boolean }) => string
   closeTab: (id: string) => void
+  closeOtherTabs: (id: string) => void
+  closeTabsToRight: (id: string) => void
+  reopenClosedTab: () => void
+  togglePinned: (id: string) => Promise<void>
   setActiveTab: (id: string) => void
   updateTab: (id: string, patch: Partial<Tab>) => void
 
@@ -91,6 +104,14 @@ export const useApp = create<AppState>((set, get) => ({
   connected: {},
   tabs: [{ id: 'home', kind: 'home', title: '连接总览', closable: false }],
   activeTabId: 'home',
+  closedTabs: [],
+  recentConnections: ((): string[] => {
+    try {
+      return JSON.parse(localStorage.getItem('onedb.recent-connections') ?? '[]') as string[]
+    } catch {
+      return []
+    }
+  })(),
   quickConnect: { open: false, editing: null, presetType: null },
   toasts: [],
   update: { status: 'idle', currentVersion: '' },
@@ -110,6 +131,14 @@ export const useApp = create<AppState>((set, get) => ({
         if (ok) connected[c.id] = undefined
       })
     )
+    // 旧版本设置可能缺少新增字段，这里与默认值合并
+    const mergedSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      themeStyle: settings.themeStyle || 'cool',
+      pinnedConnections: settings.pinnedConnections ?? [],
+      virtualScroll: settings.virtualScroll ?? true
+    }
     unsubscribeUpdate?.()
     unsubscribeUpdate = window.onedb.updater.onChanged((s) => {
       set({ update: s })
@@ -125,9 +154,9 @@ export const useApp = create<AppState>((set, get) => ({
         )
       }
     })
-    get().applyTheme(settings)
+    get().applyTheme(mergedSettings)
     set({
-      settings,
+      settings: mergedSettings,
       connections,
       connected,
       ready: true,
@@ -138,11 +167,19 @@ export const useApp = create<AppState>((set, get) => ({
 
   applyTheme(s) {
     const resolved = s.theme === 'system' ? (systemDark() ? 'dark' : 'light') : s.theme
+    const style = s.themeStyle || 'cool'
     const root = document.documentElement
     root.setAttribute('data-theme', resolved)
+    root.setAttribute('data-style', style)
     root.setAttribute('data-density', s.density)
     root.style.setProperty('--accent', s.accent)
     set({ resolvedTheme: resolved })
+    // 首屏外观缓存：仅用于启动时预置属性，避免深色/非默认风格闪白
+    try {
+      localStorage.setItem('onedb.appearance', JSON.stringify({ theme: resolved, style }))
+    } catch {
+      /* 忽略写入失败 */
+    }
   },
 
   async saveSettings(patch) {
@@ -176,7 +213,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (!c) return
     try {
       const { version } = await window.onedb.conn.connect(c)
-      set({ connected: { ...get().connected, [id]: version } })
+      const recent = [id, ...get().recentConnections.filter((x) => x !== id)].slice(0, 8)
+      localStorage.setItem('onedb.recent-connections', JSON.stringify(recent))
+      set({ connected: { ...get().connected, [id]: version }, recentConnections: recent })
       get().toast('success', `${c.name} · ${version}`)
     } catch (e) {
       get().toast('error', (e as Error).message)
@@ -238,7 +277,40 @@ export const useApp = create<AppState>((set, get) => ({
     if (active === id) {
       active = next[Math.min(idx, next.length - 1)]?.id ?? 'home'
     }
-    set({ tabs: next.length ? next : get().tabs, activeTabId: active })
+    set({
+      tabs: next.length ? next : get().tabs,
+      activeTabId: active,
+      closedTabs: [tabs[idx], ...get().closedTabs].slice(0, 20)
+    })
+  },
+
+  closeOtherTabs(id) {
+    const tabs = get().tabs
+    const target = tabs.find((t) => t.id === id)
+    if (!target) return
+    const next = tabs.filter((t) => t.id === id || !t.closable)
+    set({ tabs: next, activeTabId: id })
+  },
+
+  closeTabsToRight(id) {
+    const tabs = get().tabs
+    const idx = tabs.findIndex((t) => t.id === id)
+    if (idx < 0) return
+    const next = tabs.filter((t, i) => i <= idx || !t.closable)
+    set({ tabs: next, activeTabId: id })
+  },
+
+  reopenClosedTab() {
+    const [tab, ...rest] = get().closedTabs
+    if (!tab) return
+    set({ closedTabs: rest })
+    get().openTab({ ...tab, id: undefined })
+  },
+
+  async togglePinned(id) {
+    const pinned = get().settings.pinnedConnections ?? []
+    const next = pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id]
+    await get().saveSettings({ pinnedConnections: next })
   },
 
   setActiveTab(id) {

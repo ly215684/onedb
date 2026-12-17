@@ -110,7 +110,7 @@ export function QuickConnectModal(): React.JSX.Element {
                   onClick={() => pickType(type)}
                   className="flex flex-col items-center gap-1.5 rounded-md border p-2.5 transition-all"
                   style={{
-                    borderColor: active ? dbColor(type) : 'var(--border)',
+                    borderColor: active ? dbColor(type) : 'var(--border-default)',
                     background: active ? `color-mix(in srgb, ${dbColor(type)} 12%, transparent)` : 'transparent'
                   }}
                 >
@@ -232,7 +232,7 @@ export function QuickConnectModal(): React.JSX.Element {
               key={c}
               onClick={() => patch({ color: c })}
               className="h-4 w-4 rounded-full border transition-transform hover:scale-110"
-              style={{ background: c, borderColor: draft.color === c ? 'var(--fg)' : 'transparent', transform: draft.color === c ? 'scale(1.15)' : undefined }}
+              style={{ background: c, borderColor: draft.color === c ? 'var(--text-primary)' : 'transparent', transform: draft.color === c ? 'scale(1.15)' : undefined }}
             />
           ))}
           <div className="relative ml-1 h-4 w-4 overflow-hidden rounded-full border border-line">

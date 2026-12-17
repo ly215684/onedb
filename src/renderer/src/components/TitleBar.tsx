@@ -10,7 +10,7 @@ export function TitleBar(): React.JSX.Element {
   const showColor = useShowDbColor()
 
   return (
-    <div className="drag-region flex h-11 shrink-0 items-center justify-between border-b border-line bg-surface px-3">
+    <div className="drag-region flex h-11 shrink-0 items-center justify-between border-b border-line bg-chrome px-3">
       <div className="flex items-center gap-2">
         <div className="flex h-5 w-5 items-center justify-center rounded bg-accent text-on-accent">
           <Database size={13} />
@@ -31,19 +31,19 @@ export function TitleBar(): React.JSX.Element {
       </div>
       <div className="no-drag flex items-center">
         <button
-          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-canvas hover:text-fg"
+          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-chrome-hover hover:text-fg"
           onClick={() => window.onedb.win.minimize()}
         >
           <Minus size={16} />
         </button>
         <button
-          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-canvas hover:text-fg"
+          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-chrome-hover hover:text-fg"
           onClick={() => window.onedb.win.maximize()}
         >
           <Square size={13} />
         </button>
         <button
-          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-bad hover:text-white"
+          className="flex h-8 w-10 items-center justify-center rounded text-fg-muted hover:bg-bad hover:text-on-bad"
           onClick={() => window.onedb.win.close()}
         >
           <X size={16} />

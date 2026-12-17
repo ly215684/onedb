@@ -117,7 +117,7 @@ export function ErDiagramScreen({ tab }: { tab: Tab }): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-chrome px-3">
         <Workflow size={15} className="text-accent" />
         <span className="text-[13px] font-medium text-fg">{t.er.title} · {tab.database}</span>
         {diagram && <span className="text-[11px] text-fg-faint">{diagram.nodes.length} {t.er.tables} · {diagram.edges.length} {t.er.relations}</span>}

@@ -228,6 +228,155 @@ func (m *Mongo) DropDatabase(ctx context.Context, db string) error {
 	return m.client.Database(db).Drop(ctx)
 }
 
+// ---- 整体编辑 / 聚合 / 索引 ----
+
+// ReplaceDocument 整体替换文档内容。
+func (m *Mongo) ReplaceDocument(ctx context.Context, db, collection, docID, docJSON string) (int64, error) {
+	doc := bson.M{}
+	if err := json.Unmarshal([]byte(docJSON), &doc); err != nil {
+		return 0, fmt.Errorf("文档不是合法 JSON: %w", err)
+	}
+	// 保留原 _id，避免替换时主键冲突
+	delete(doc, "_id")
+	res, err := m.client.Database(db).Collection(collection).ReplaceOne(ctx, docFilter(docID), doc)
+	if err != nil {
+		return 0, err
+	}
+	return res.ModifiedCount, nil
+}
+
+// Indexes 列出集合索引。
+func (m *Mongo) Indexes(ctx context.Context, db, collection string) ([]model.MongoIndexDef, error) {
+	cursor, err := m.client.Database(db).Collection(collection).Indexes().List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var docs []bson.M
+	if err := cursor.All(ctx, &docs); err != nil {
+		return nil, err
+	}
+	out := make([]model.MongoIndexDef, 0, len(docs))
+	for _, d := range docs {
+		name, _ := d["name"].(string)
+		unique, _ := d["unique"].(bool)
+		keys := ""
+		if data, err := json.Marshal(humanize(d["key"])); err == nil {
+			keys = string(data)
+		}
+		out = append(out, model.MongoIndexDef{Name: name, Keys: keys, Unique: unique})
+	}
+	return out, nil
+}
+
+// parseOrderedKeys 解析 JSON 对象并保留键顺序。
+func parseOrderedKeys(input string) (bson.D, error) {
+	dec := json.NewDecoder(strings.NewReader(input))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("索引键必须是 JSON 对象")
+	}
+	out := bson.D{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("索引键必须是字符串")
+		}
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		out = append(out, bson.E{Key: key, Value: value})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CreateIndex 创建索引。
+func (m *Mongo) CreateIndex(ctx context.Context, db, collection, keysJSON string, unique bool) error {
+	keys, err := parseOrderedKeys(keysJSON)
+	if err != nil {
+		return err
+	}
+	opts := options.Index()
+	if unique {
+		opts = opts.SetUnique(true)
+	}
+	_, err = m.client.Database(db).Collection(collection).Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    keys,
+		Options: opts,
+	})
+	return err
+}
+
+// DropIndex 删除索引。
+func (m *Mongo) DropIndex(ctx context.Context, db, collection, name string) error {
+	return m.client.Database(db).Collection(collection).Indexes().DropOne(ctx, name)
+}
+
+// Aggregate 执行聚合管道。
+func (m *Mongo) Aggregate(ctx context.Context, db, collection, pipelineJSON string, limit int) (model.QueryResult, error) {
+	pipeline := []bson.M{}
+	if strings.TrimSpace(pipelineJSON) != "" {
+		if err := json.Unmarshal([]byte(pipelineJSON), &pipeline); err != nil {
+			return model.QueryResult{}, fmt.Errorf("管道不是合法 JSON 数组: %w", err)
+		}
+	}
+	opts := options.Aggregate()
+	if limit > 0 {
+		pipeline = append(pipeline, bson.M{"$limit": limit})
+	}
+	cursor, err := m.client.Database(db).Collection(collection).Aggregate(ctx, pipeline, opts)
+	if err != nil {
+		return model.QueryResult{}, err
+	}
+	var docs []bson.M
+	if err := cursor.All(ctx, &docs); err != nil {
+		return model.QueryResult{}, err
+	}
+	return mongoQueryResult(docs), nil
+}
+
+func mongoQueryResult(docs []bson.M) model.QueryResult {
+	cols := []string{}
+	seen := map[string]bool{}
+	for _, d := range docs {
+		for k := range d {
+			if !seen[k] {
+				seen[k] = true
+				cols = append(cols, k)
+			}
+		}
+	}
+	rows := make([][]any, 0, len(docs))
+	for _, d := range docs {
+		row := make([]any, len(cols))
+		for i, c := range cols {
+			v, ok := d[c]
+			if !ok {
+				row[i] = nil
+				continue
+			}
+			switch v.(type) {
+			case nil, string, bool, int32, int64, float64:
+				row[i] = humanize(v)
+			default:
+				row[i] = stringifyVal(v)
+			}
+		}
+		rows = append(rows, row)
+	}
+	return model.QueryResult{Columns: cols, Rows: rows, RowCount: len(rows)}
+}
+
 // Close 关闭连接。
 func (m *Mongo) Close() error {
 	return m.client.Disconnect(context.Background())

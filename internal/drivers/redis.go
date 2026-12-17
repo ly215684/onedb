@@ -2,9 +2,11 @@ package drivers
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -193,6 +195,197 @@ func (r *Redis) DBStats(ctx context.Context, db int) (int64, string, error) {
 		}
 	}
 	return keys, memory, nil
+}
+
+// ---- 全类型编辑与命令台 ----
+
+// Command 执行一条原始 Redis 命令。
+func (r *Redis) Command(ctx context.Context, db int, command string) (model.RedisCommandResult, error) {
+	args := splitCommand(command)
+	if len(args) == 0 {
+		return model.RedisCommandResult{}, fmt.Errorf("请输入 Redis 命令")
+	}
+	params := make([]any, len(args))
+	for i, a := range args {
+		params[i] = a
+	}
+	res, err := r.client(db).Do(ctx, params...).Result()
+	if err != nil {
+		return model.RedisCommandResult{}, err
+	}
+	return redisResult(res), nil
+}
+
+// splitCommand 按空格切分命令，支持单双引号包裹。
+func splitCommand(input string) []string {
+	out := []string{}
+	var b strings.Builder
+	var quote rune
+	inToken := false
+	for _, ch := range input {
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+				continue
+			}
+			b.WriteRune(ch)
+		case ch == '\'' || ch == '"':
+			quote = ch
+			inToken = true
+		case ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n':
+			if inToken {
+				out = append(out, b.String())
+				b.Reset()
+				inToken = false
+			}
+		default:
+			b.WriteRune(ch)
+			inToken = true
+		}
+	}
+	if inToken {
+		out = append(out, b.String())
+	}
+	return out
+}
+
+func redisResult(v any) model.RedisCommandResult {
+	switch val := v.(type) {
+	case nil:
+		return model.RedisCommandResult{Type: "string", Value: ""}
+	case string:
+		return model.RedisCommandResult{Type: "string", Value: val}
+	case int64:
+		return model.RedisCommandResult{Type: "number", Value: val}
+	case []any:
+		items := make([]any, 0, len(val))
+		for _, item := range val {
+			items = append(items, redisFlatValue(item))
+		}
+		return model.RedisCommandResult{Type: "array", Value: items}
+	case map[any]any:
+		out := map[string]any{}
+		for k, item := range val {
+			out[fmt.Sprintf("%v", k)] = redisFlatValue(item)
+		}
+		return model.RedisCommandResult{Type: "map", Value: out}
+	default:
+		return model.RedisCommandResult{Type: "string", Value: fmt.Sprintf("%v", val)}
+	}
+}
+
+func redisFlatValue(v any) any {
+	switch val := v.(type) {
+	case []byte:
+		return string(val)
+	case []any:
+		out := make([]any, 0, len(val))
+		for _, item := range val {
+			out = append(out, redisFlatValue(item))
+		}
+		return out
+	case map[any]any:
+		out := map[string]any{}
+		for k, item := range val {
+			out[fmt.Sprintf("%v", k)] = redisFlatValue(item)
+		}
+		return out
+	default:
+		return val
+	}
+}
+
+// Rename 重命名键。
+func (r *Redis) Rename(ctx context.Context, db int, key, newKey string) error {
+	return r.client(db).Rename(ctx, key, newKey).Err()
+}
+
+// Expire 设置键的 TTL，ttl<=0 表示永久。
+func (r *Redis) Expire(ctx context.Context, db int, key string, ttl int) error {
+	c := r.client(db)
+	if ttl <= 0 {
+		return c.Persist(ctx, key).Err()
+	}
+	return c.Expire(ctx, key, time.Duration(ttl)*time.Second).Err()
+}
+
+// HashSet 写入 hash 字段。
+func (r *Redis) HashSet(ctx context.Context, db int, key, field, value string) error {
+	return r.client(db).HSet(ctx, key, field, value).Err()
+}
+
+// HashDelete 删除 hash 字段。
+func (r *Redis) HashDelete(ctx context.Context, db int, key, field string) error {
+	return r.client(db).HDel(ctx, key, field).Err()
+}
+
+// ListPush 追加 list 元素。
+func (r *Redis) ListPush(ctx context.Context, db int, key, value string) error {
+	return r.client(db).RPush(ctx, key, value).Err()
+}
+
+// ListSet 按索引修改 list 元素。
+func (r *Redis) ListSet(ctx context.Context, db int, key string, index int, value string) error {
+	return r.client(db).LSet(ctx, key, int64(index), value).Err()
+}
+
+// ListRemove 删除指定索引的 list 元素。
+func (r *Redis) ListRemove(ctx context.Context, db int, key string, index int) error {
+	c := r.client(db)
+	const tombstone = "__ONEDB_REMOVED__"
+	if err := c.LSet(ctx, key, int64(index), tombstone).Err(); err != nil {
+		return err
+	}
+	return c.LRem(ctx, key, 1, tombstone).Err()
+}
+
+// SetAdd 添加 set 成员。
+func (r *Redis) SetAdd(ctx context.Context, db int, key, member string) error {
+	return r.client(db).SAdd(ctx, key, member).Err()
+}
+
+// SetRemove 删除 set 成员。
+func (r *Redis) SetRemove(ctx context.Context, db int, key, member string) error {
+	return r.client(db).SRem(ctx, key, member).Err()
+}
+
+// ZAdd 添加 zset 成员。
+func (r *Redis) ZAdd(ctx context.Context, db int, key, member string, score float64) error {
+	return r.client(db).ZAdd(ctx, key, redis.Z{Score: score, Member: member}).Err()
+}
+
+// ZRemove 删除 zset 成员。
+func (r *Redis) ZRemove(ctx context.Context, db int, key, member string) error {
+	return r.client(db).ZRem(ctx, key, member).Err()
+}
+
+// DeletePattern 删除所有匹配的键，返回删除数量。
+func (r *Redis) DeletePattern(ctx context.Context, db int, pattern string) (int64, error) {
+	if pattern == "" {
+		return 0, fmt.Errorf("请输入 MATCH 模式")
+	}
+	c := r.client(db)
+	var cursor uint64
+	var deleted int64
+	for {
+		keys, next, err := c.Scan(ctx, cursor, pattern, 200).Result()
+		if err != nil {
+			return deleted, err
+		}
+		cursor = next
+		if len(keys) > 0 {
+			n, err := c.Del(ctx, keys...).Result()
+			if err != nil {
+				return deleted, err
+			}
+			deleted += n
+		}
+		if cursor == 0 {
+			break
+		}
+	}
+	return deleted, nil
 }
 
 // Close 关闭所有客户端。

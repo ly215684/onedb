@@ -589,3 +589,284 @@ func normalizeMySQL(v any, dbType string) any {
 		return fmt.Sprintf("%v", val)
 	}
 }
+
+// ---- 对象浏览 ----
+
+// ListObjects 列出指定类别的数据库对象。
+func (m *MySQL) ListObjects(ctx context.Context, db, schema string, kind model.ObjectKind) ([]model.DbObject, error) {
+	p, err := m.pool("")
+	if err != nil {
+		return nil, err
+	}
+	out := []model.DbObject{}
+	switch kind {
+	case model.ObjectTable:
+		tables, err := m.ListTables(ctx, db, schema)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range tables {
+			out = append(out, model.DbObject{Name: name, Schema: db, Kind: kind})
+		}
+		return out, nil
+	case model.ObjectView:
+		rows, err := p.QueryContext(ctx,
+			"SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME", db)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{Name: name, Schema: db, Kind: kind})
+		}
+		return out, rows.Err()
+	case model.ObjectProcedure, model.ObjectFunction:
+		rows, err := p.QueryContext(ctx,
+			`SELECT ROUTINE_NAME FROM information_schema.ROUTINES
+			 WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = ? ORDER BY ROUTINE_NAME`,
+			db, strings.ToUpper(string(kind)))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{Name: name, Schema: db, Kind: kind})
+		}
+		return out, rows.Err()
+	case model.ObjectTrigger:
+		rows, err := p.QueryContext(ctx,
+			`SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION
+			 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? ORDER BY TRIGGER_NAME`, db)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name, table, timing, event string
+			if err := rows.Scan(&name, &table, &timing, &event); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{
+				Name:   name,
+				Schema: db,
+				Kind:   kind,
+				Detail: fmt.Sprintf("%s %s ON %s", timing, event, table),
+			})
+		}
+		return out, rows.Err()
+	}
+	return out, nil
+}
+
+// GetObjectDDL 返回对象定义语句。
+func (m *MySQL) GetObjectDDL(ctx context.Context, db, schema string, kind model.ObjectKind, name string) (string, error) {
+	qualified := m.QuoteIdent(db) + "." + m.QuoteIdent(name)
+	var statement, ddlColumn string
+	switch kind {
+	case model.ObjectView:
+		statement, ddlColumn = "SHOW CREATE VIEW "+qualified, "Create View"
+	case model.ObjectProcedure:
+		statement, ddlColumn = "SHOW CREATE PROCEDURE "+qualified, "Create Procedure"
+	case model.ObjectFunction:
+		statement, ddlColumn = "SHOW CREATE FUNCTION "+qualified, "Create Function"
+	case model.ObjectTrigger:
+		statement, ddlColumn = "SHOW CREATE TRIGGER "+qualified, "SQL Original Statement"
+	default:
+		return "", fmt.Errorf("不支持查看该对象定义")
+	}
+	return m.showCreate(ctx, statement, ddlColumn)
+}
+
+func (m *MySQL) showCreate(ctx context.Context, statement, ddlColumn string) (string, error) {
+	p, err := m.pool("")
+	if err != nil {
+		return "", err
+	}
+	rows, err := p.QueryContext(ctx, statement)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	cols, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if !rows.Next() {
+		return "", fmt.Errorf("对象不存在")
+	}
+	vals := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	if err := rows.Scan(ptrs...); err != nil {
+		return "", err
+	}
+	for i, c := range cols {
+		if strings.EqualFold(c, ddlColumn) {
+			return valueString(vals[i]), nil
+		}
+	}
+	if len(vals) > 1 {
+		return valueString(vals[1]), nil
+	}
+	return "", fmt.Errorf("无法读取对象定义")
+}
+
+// DropObject 删除一个数据库对象。
+func (m *MySQL) DropObject(ctx context.Context, db, schema string, kind model.ObjectKind, name string) error {
+	p, err := m.pool("")
+	if err != nil {
+		return err
+	}
+	qualified := m.QuoteIdent(db) + "." + m.QuoteIdent(name)
+	var statement string
+	switch kind {
+	case model.ObjectView:
+		statement = "DROP VIEW " + qualified
+	case model.ObjectProcedure:
+		statement = "DROP PROCEDURE " + qualified
+	case model.ObjectFunction:
+		statement = "DROP FUNCTION " + qualified
+	case model.ObjectTrigger:
+		statement = "DROP TRIGGER " + qualified
+	case model.ObjectTable:
+		statement = "DROP TABLE " + qualified
+	default:
+		return fmt.Errorf("不支持删除该对象")
+	}
+	_, err = p.ExecContext(ctx, statement)
+	return err
+}
+
+// Explain 返回执行计划。
+func (m *MySQL) Explain(ctx context.Context, db, schema, statement string) (model.QueryResult, error) {
+	return m.Query(ctx, db, schema, "EXPLAIN "+strings.TrimSpace(strings.TrimSuffix(statement, ";")), 0)
+}
+
+// SearchObjects 按关键字搜索表与列。
+func (m *MySQL) SearchObjects(ctx context.Context, db, schema, keyword string) ([]model.DbObject, error) {
+	p, err := m.pool("")
+	if err != nil {
+		return nil, err
+	}
+	like := "%" + keyword + "%"
+	out := []model.DbObject{}
+	seen := map[string]bool{}
+
+	rows, err := p.QueryContext(ctx,
+		`SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES
+		 WHERE TABLE_SCHEMA = ? AND TABLE_NAME LIKE ? ORDER BY TABLE_NAME LIMIT 200`, db, like)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var name, tableType string
+		if err := rows.Scan(&name, &tableType); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		kind := model.ObjectTable
+		if tableType == "VIEW" {
+			kind = model.ObjectView
+		}
+		key := string(kind) + ":" + name + ":"
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.DbObject{Name: name, Schema: db, Kind: kind})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	colRows, err := p.QueryContext(ctx,
+		`SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS
+		 WHERE TABLE_SCHEMA = ? AND COLUMN_NAME LIKE ? ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT 200`, db, like)
+	if err != nil {
+		return nil, err
+	}
+	defer colRows.Close()
+	for colRows.Next() {
+		var table, column, colType string
+		if err := colRows.Scan(&table, &column, &colType); err != nil {
+			return nil, err
+		}
+		detail := fmt.Sprintf("列 %s · %s", column, colType)
+		key := "table:" + table + ":" + detail
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.DbObject{Name: table, Schema: db, Kind: model.ObjectTable, Detail: detail})
+	}
+	return out, colRows.Err()
+}
+
+// Catalog 返回表与列元数据。
+func (m *MySQL) Catalog(ctx context.Context, db, schema string) (model.Catalog, error) {
+	p, err := m.pool("")
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	out := model.Catalog{Tables: []string{}, Columns: map[string][]string{}}
+	rows, err := p.QueryContext(ctx,
+		`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+		 WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION`, db)
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return model.Catalog{}, err
+		}
+		if _, ok := out.Columns[table]; !ok {
+			out.Tables = append(out.Tables, table)
+		}
+		out.Columns[table] = append(out.Columns[table], column)
+	}
+	return out, rows.Err()
+}
+
+// ExecDDL 依次执行 DDL 语句。
+func (m *MySQL) ExecDDL(ctx context.Context, db, schema string, statements []string) error {
+	p, err := m.pool(db)
+	if err != nil {
+		return err
+	}
+	for _, statement := range statements {
+		if strings.HasPrefix(strings.TrimSpace(statement), "--") {
+			continue
+		}
+		if _, err := p.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// valueString 把驱动返回的值转成字符串。
+func valueString(v any) string {
+	switch val := v.(type) {
+	case nil:
+		return ""
+	case []byte:
+		return string(val)
+	case string:
+		return val
+	default:
+		return fmt.Sprintf("%v", val)
+	}
+}

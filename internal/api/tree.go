@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/ly215684/onedb/internal/db"
+	"github.com/ly215684/onedb/internal/model"
 )
 
 // TreeService 提供对象树浏览。
@@ -34,4 +35,14 @@ func (s *TreeService) Collections(ctx context.Context, id string, database strin
 // Indexes 返回索引列表。
 func (s *TreeService) Indexes(ctx context.Context, id string, database string, collection string) ([]string, error) {
 	return s.manager.ListIndexes(ctx, id, database, collection)
+}
+
+// Objects 返回视图 / 过程 / 函数 / 触发器列表。
+func (s *TreeService) Objects(ctx context.Context, id string, database string, schema string, kind string) ([]model.DbObject, error) {
+	return s.manager.ListObjects(ctx, id, database, schema, model.ObjectKind(kind))
+}
+
+// Search 按关键字搜索数据库对象。
+func (s *TreeService) Search(ctx context.Context, id string, database string, schema string, keyword string) ([]model.DbObject, error) {
+	return s.manager.SearchObjects(ctx, id, database, schema, keyword)
 }

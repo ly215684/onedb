@@ -20,7 +20,7 @@ function RailBtn({
       onClick={onClick}
       className={cx(
         'group relative flex h-11 w-11 items-center justify-center rounded-lg transition-colors',
-        active ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-canvas hover:text-fg'
+        active ? 'bg-accent-soft text-accent' : 'text-fg-muted hover:bg-chrome-hover hover:text-fg'
       )}
     >
       {active && <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-accent" />}
@@ -36,7 +36,7 @@ export function IconRail(): React.JSX.Element {
   const isDark = s.resolvedTheme === 'dark'
 
   return (
-    <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2">
+    <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-chrome py-2">
       <div className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-on-accent">
         <Database size={16} />
       </div>

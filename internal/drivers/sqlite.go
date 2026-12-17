@@ -460,3 +460,243 @@ func normalizeSQLite(v any) any {
 		return val
 	}
 }
+
+// ---- 对象浏览 ----
+
+// ListObjects 列出视图与触发器；SQLite 无存储过程与函数。
+func (s *SQLite) ListObjects(ctx context.Context, db, schema string, kind model.ObjectKind) ([]model.DbObject, error) {
+	conn, err := s.conn()
+	if err != nil {
+		return nil, err
+	}
+	out := []model.DbObject{}
+	switch kind {
+	case model.ObjectTable:
+		tables, err := s.ListTables(ctx, db, schema)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range tables {
+			out = append(out, model.DbObject{Name: name, Kind: kind})
+		}
+		return out, nil
+	case model.ObjectView, model.ObjectTrigger:
+		objectType := "view"
+		if kind == model.ObjectTrigger {
+			objectType = "trigger"
+		}
+		rows, err := conn.QueryContext(ctx,
+			"SELECT name, tbl_name FROM sqlite_master WHERE type = ? ORDER BY name", objectType)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name, table string
+			if err := rows.Scan(&name, &table); err != nil {
+				return nil, err
+			}
+			detail := ""
+			if kind == model.ObjectTrigger {
+				detail = "ON " + table
+			}
+			out = append(out, model.DbObject{Name: name, Kind: kind, Detail: detail})
+		}
+		return out, rows.Err()
+	}
+	return out, nil
+}
+
+// GetObjectDDL 返回对象定义语句。
+func (s *SQLite) GetObjectDDL(ctx context.Context, db, schema string, kind model.ObjectKind, name string) (string, error) {
+	conn, err := s.conn()
+	if err != nil {
+		return "", err
+	}
+	objectType := ""
+	switch kind {
+	case model.ObjectView:
+		objectType = "view"
+	case model.ObjectTrigger:
+		objectType = "trigger"
+	case model.ObjectTable:
+		objectType = "table"
+	default:
+		return "", fmt.Errorf("SQLite 不支持查看该对象定义")
+	}
+	var ddl sql.NullString
+	err = conn.QueryRowContext(ctx,
+		"SELECT sql FROM sqlite_master WHERE type = ? AND name = ?", objectType, name).Scan(&ddl)
+	if err != nil {
+		return "", err
+	}
+	return ddl.String, nil
+}
+
+// DropObject 删除一个数据库对象。
+func (s *SQLite) DropObject(ctx context.Context, db, schema string, kind model.ObjectKind, name string) error {
+	conn, err := s.conn()
+	if err != nil {
+		return err
+	}
+	var statement string
+	switch kind {
+	case model.ObjectView:
+		statement = "DROP VIEW " + s.QuoteIdent(name)
+	case model.ObjectTrigger:
+		statement = "DROP TRIGGER " + s.QuoteIdent(name)
+	case model.ObjectTable:
+		statement = "DROP TABLE " + s.QuoteIdent(name)
+	default:
+		return fmt.Errorf("SQLite 不支持删除该对象")
+	}
+	_, err = conn.ExecContext(ctx, statement)
+	return err
+}
+
+// Explain 返回查询计划。
+func (s *SQLite) Explain(ctx context.Context, db, schema, statement string) (model.QueryResult, error) {
+	return s.Query(ctx, db, schema, "EXPLAIN QUERY PLAN "+strings.TrimSpace(strings.TrimSuffix(statement, ";")), 0)
+}
+
+// SearchObjects 按关键字搜索表与列。
+func (s *SQLite) SearchObjects(ctx context.Context, db, schema, keyword string) ([]model.DbObject, error) {
+	conn, err := s.conn()
+	if err != nil {
+		return nil, err
+	}
+	like := "%" + keyword + "%"
+	out := []model.DbObject{}
+	seen := map[string]bool{}
+
+	rows, err := conn.QueryContext(ctx,
+		`SELECT name, type FROM sqlite_master
+		 WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%' AND name LIKE ?
+		 ORDER BY name LIMIT 200`, like)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var name, objectType string
+		if err := rows.Scan(&name, &objectType); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		kind := model.ObjectTable
+		switch objectType {
+		case "view":
+			kind = model.ObjectView
+		case "trigger":
+			kind = model.ObjectTrigger
+		}
+		key := string(kind) + ":" + name + ":"
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.DbObject{Name: name, Kind: kind})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	tables, err := s.ListTables(ctx, db, schema)
+	if err != nil {
+		return nil, err
+	}
+	for _, table := range tables {
+		infoRows, err := conn.QueryContext(ctx, "PRAGMA table_info("+s.QuoteIdent(table)+")")
+		if err != nil {
+			return nil, err
+		}
+		for infoRows.Next() {
+			var (
+				cid, notNull, pk int
+				name, colType    string
+				defaultVal       sql.NullString
+			)
+			if err := infoRows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &pk); err != nil {
+				infoRows.Close()
+				return nil, err
+			}
+			if !strings.Contains(strings.ToLower(name), strings.ToLower(keyword)) {
+				continue
+			}
+			detail := fmt.Sprintf("列 %s · %s", name, colType)
+			key := "table:" + table + ":" + detail
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, model.DbObject{Name: table, Kind: model.ObjectTable, Detail: detail})
+		}
+		infoRows.Close()
+	}
+	return out, nil
+}
+
+// Catalog 返回表与列元数据。
+func (s *SQLite) Catalog(ctx context.Context, db, schema string) (model.Catalog, error) {
+	conn, err := s.conn()
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	out := model.Catalog{Tables: []string{}, Columns: map[string][]string{}}
+	rows, err := conn.QueryContext(ctx,
+		`SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return model.Catalog{}, err
+		}
+		names = append(names, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return model.Catalog{}, err
+	}
+	for _, name := range names {
+		out.Tables = append(out.Tables, name)
+		infoRows, err := conn.QueryContext(ctx, "PRAGMA table_info("+s.QuoteIdent(name)+")")
+		if err != nil {
+			return model.Catalog{}, err
+		}
+		for infoRows.Next() {
+			var (
+				cid, notNull, pk int
+				column, colType  string
+				defaultVal       sql.NullString
+			)
+			if err := infoRows.Scan(&cid, &column, &colType, &notNull, &defaultVal, &pk); err != nil {
+				infoRows.Close()
+				return model.Catalog{}, err
+			}
+			out.Columns[name] = append(out.Columns[name], column)
+		}
+		infoRows.Close()
+	}
+	return out, nil
+}
+
+// ExecDDL 依次执行 DDL 语句。
+func (s *SQLite) ExecDDL(ctx context.Context, db, schema string, statements []string) error {
+	conn, err := s.conn()
+	if err != nil {
+		return err
+	}
+	for _, statement := range statements {
+		if strings.HasPrefix(strings.TrimSpace(statement), "--") {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}

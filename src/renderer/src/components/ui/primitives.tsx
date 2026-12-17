@@ -22,7 +22,7 @@ export function Button({
     default: 'bg-raised border border-line text-fg hover:border-accent hover:text-accent',
     ghost: 'text-fg-muted hover:bg-accent-soft hover:text-accent',
     soft: 'bg-accent-soft text-accent hover:bg-accent hover:text-on-accent',
-    danger: 'bg-bad text-white hover:opacity-90'
+    danger: 'bg-bad text-on-bad hover:opacity-90'
   }
   return (
     <button className={cx(base, sizes, variants[variant], className)} {...rest}>
@@ -56,7 +56,7 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
   return (
     <input
       className={cx(
-        'h-8 w-full rounded-md border border-line bg-surface px-2.5 text-[13px] text-fg outline-none placeholder:text-fg-faint focus:border-accent',
+        'h-8 w-full rounded-md border border-line bg-surface px-2.5 text-[13px] text-fg outline-none placeholder:text-fg-faint focus:border-accent focus:ring-2 focus:ring-[var(--focus-ring)]',
         className
       )}
       {...rest}
@@ -90,7 +90,7 @@ export function Select({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={cx(
-        'h-8 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface px-2.5 text-[13px] text-fg outline-none focus:border-accent',
+        'h-8 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface px-2.5 text-[13px] text-fg outline-none focus:border-accent focus:ring-2 focus:ring-[var(--focus-ring)]',
         className
       )}
     >
@@ -117,7 +117,7 @@ export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: 
     >
       <span
         className={cx(
-          'inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+          'inline-block h-4 w-4 rounded-full bg-knob shadow transition-transform',
           checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
         )}
       />
@@ -161,7 +161,7 @@ export function Modal({
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-6" onClick={onClose}>
       <div
         className="flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl"
         style={{ maxWidth: width }}

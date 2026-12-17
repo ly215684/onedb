@@ -7,6 +7,7 @@ import { bind, event } from "mygo-runtime";
 /** AppSettings 应用设置。 */
 export interface AppSettings {
   theme: ThemeMode;
+  themeStyle: ThemeStyle;
   accent: string;
   density: Density;
   language: Language;
@@ -14,6 +15,16 @@ export interface AppSettings {
   showDbColorLabels: boolean;
   defaultLimit: number;
   defaultPageSize: number;
+  sidebarWidth: number;
+  resultPaneHeight: number;
+  pinnedConnections?: string[];
+  virtualScroll: boolean;
+}
+
+/** Catalog 用于 SQL 补全的表与列元数据。 */
+export interface Catalog {
+  tables: string[];
+  columns: Record<string, string[]>;
 }
 
 /** ColumnDef 列定义。 */
@@ -66,6 +77,14 @@ export interface CreateTableSpec {
   columns: CreateTableColumn[];
 }
 
+/** DbObject 一个数据库对象。 */
+export interface DbObject {
+  name: string;
+  schema?: string;
+  kind: ObjectKind;
+  detail?: string;
+}
+
 /** DbType 数据库类型。 */
 export type DbType = "mysql" | "postgres" | "mongo" | "mongo-srv" | "sqlite" | "redis";
 
@@ -105,6 +124,41 @@ export interface ForeignKeyDef {
   onUpdate?: string;
 }
 
+/** ImportColumnMapping 导入时文件列到目标列的映射。 */
+export interface ImportColumnMapping {
+  source: number;
+  target: string;
+}
+
+/** ImportOptions 导入选项。 */
+export interface ImportOptions {
+  path: string;
+  sheet?: string;
+  hasHeader: boolean;
+  delimiter?: string;
+  encoding?: string;
+  emptyAsNull: boolean;
+  mapping: ImportColumnMapping[];
+  /** append | truncate */
+  mode: string;
+}
+
+/** ImportPreview 导入预览。 */
+export interface ImportPreview {
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  sheets?: string[];
+}
+
+/** ImportResult 导入结果。 */
+export interface ImportResult {
+  total: number;
+  imported: number;
+  failed: number;
+  errors?: string[];
+}
+
 /** IndexDef 索引定义。 */
 export interface IndexDef {
   name: string;
@@ -131,6 +185,16 @@ export interface MongoDocResult {
   pageSize: number;
 }
 
+/** MongoIndexDef 一个 MongoDB 索引。 */
+export interface MongoIndexDef {
+  name: string;
+  keys: string;
+  unique: boolean;
+}
+
+/** ObjectKind 数据库对象类型。 */
+export type ObjectKind = "table" | "view" | "procedure" | "function" | "trigger";
+
 /** PendingChange 数据网格中的一条待提交变更。 */
 export interface PendingChange {
   id: string;
@@ -144,6 +208,18 @@ export interface PendingChange {
 
 /** PendingChangeKind 数据网格待提交变更的类型。 */
 export type PendingChangeKind = "update" | "insert" | "delete";
+
+/** QueryHistoryEntry 一条查询历史。 */
+export interface QueryHistoryEntry {
+  id: string;
+  connectionId: string;
+  database?: string;
+  schema?: string;
+  sql: string;
+  ok: boolean;
+  durationMs: number;
+  createdAt: number;
+}
 
 /** QueryRequest SQL 查询请求。 */
 export interface QueryRequest {
@@ -162,6 +238,13 @@ export interface QueryResult {
   affectedRows?: number;
   durationMs: number;
   error?: string;
+}
+
+/** RedisCommandResult Redis 命令台结果。 */
+export interface RedisCommandResult {
+  /** string / array / map / number */
+  type: string;
+  value: unknown;
 }
 
 /** RedisKeyInfo Redis 键信息。 */
@@ -211,6 +294,15 @@ export interface SchemaChange {
   modified: TableSchema;
 }
 
+/** SqlSnippet 一个 SQL 片段。 */
+export interface SqlSnippet {
+  id: string;
+  name: string;
+  sql: string;
+  connectionId?: string;
+  createdAt: number;
+}
+
 /** TableSchema 表结构。 */
 export interface TableSchema {
   table: string;
@@ -234,6 +326,9 @@ export interface TestResult {
 
 /** ThemeMode 主题模式。 */
 export type ThemeMode = "light" | "dark" | "system";
+
+/** ThemeStyle 界面配色风格。 */
+export type ThemeStyle = "cool" | "warm" | "contrast";
 
 /** UpdateState 自动更新状态快照。 */
 export interface UpdateState {
@@ -278,8 +373,12 @@ export const Tree = {
   databases: bind<[string], string[]>("Tree.Databases", (id: string) => [id]),
   /** Indexes 返回索引列表。 */
   indexes: bind<[string, string, string], string[]>("Tree.Indexes", (id: string, database: string, collection: string) => [id, database, collection]),
+  /** Objects 返回视图 / 过程 / 函数 / 触发器列表。 */
+  objects: bind<[string, string, string, string], DbObject[]>("Tree.Objects", (id: string, database: string, schema: string, kind: string) => [id, database, schema, kind]),
   /** Schemas 返回 schema 列表。 */
   schemas: bind<[string, string], string[]>("Tree.Schemas", (id: string, database: string) => [id, database]),
+  /** Search 按关键字搜索数据库对象。 */
+  search: bind<[string, string, string, string], DbObject[]>("Tree.Search", (id: string, database: string, schema: string, keyword: string) => [id, database, schema, keyword]),
   /** Tables 返回表列表。 */
   tables: bind<[string, string, string], string[]>("Tree.Tables", (id: string, database: string, schema: string) => [id, database, schema]),
 } as const;
@@ -306,8 +405,22 @@ export const Sql = {
   applyData: bind<[string, string, string, string, PendingChange[]], number>("Sql.ApplyData", (id: string, database: string, schema: string, table: string, changes: PendingChange[]) => [id, database, schema, table, changes]),
   /** ApplySchema 应用结构变更，返回执行的语句。 */
   applySchema: bind<[string, SchemaChange], string[]>("Sql.ApplySchema", (id: string, change: SchemaChange) => [id, change]),
+  /** Catalog 返回表与列元数据。 */
+  catalog: bind<[string, string, string], Catalog>("Sql.Catalog", (id: string, database: string, schema: string) => [id, database, schema]),
+  /** DiffSchema 对比两张表结构。 */
+  diffSchema: bind<[string, string, string, string, string], string[]>("Sql.DiffSchema", (id: string, database: string, schema: string, fromTable: string, toTable: string) => [id, database, schema, fromTable, toTable]),
+  /** DropObject 删除一个数据库对象。 */
+  dropObject: bind<[string, string, string, string, string], void>("Sql.DropObject", (id: string, database: string, schema: string, kind: string, name: string) => [id, database, schema, kind, name]),
   /** Er 生成 ER 图。 */
   er: bind<[string, string, string], ERDiagram>("Sql.Er", (id: string, database: string, schema: string) => [id, database, schema]),
+  /** ExecDDL 依次执行 DDL 语句。 */
+  execDDL: bind<[string, string, string, string[]], void>("Sql.ExecDDL", (id: string, database: string, schema: string, statements: string[]) => [id, database, schema, statements]),
+  /** Explain 返回执行计划。 */
+  explain: bind<[string, string, string, string], QueryResult>("Sql.Explain", (id: string, database: string, schema: string, sql: string) => [id, database, schema, sql]),
+  /** ObjectDDL 返回对象定义。 */
+  objectDDL: bind<[string, string, string, string, string], string>("Sql.ObjectDDL", (id: string, database: string, schema: string, kind: string, name: string) => [id, database, schema, kind, name]),
+  /** PreviewData 生成数据变更语句但不执行。 */
+  previewData: bind<[string, string, string, string, PendingChange[]], string[]>("Sql.PreviewData", (id: string, database: string, schema: string, table: string, changes: PendingChange[]) => [id, database, schema, table, changes]),
   /** Query 执行一条 SQL。 */
   query: bind<[string, QueryRequest], QueryResult>("Sql.Query", (id: string, req: QueryRequest) => [id, req]),
   /** Schema 返回表结构。 */
@@ -316,40 +429,76 @@ export const Sql = {
 
 /** MongoService 提供 MongoDB 文档与集合操作。 */
 export const Mongo = {
+  /** Aggregate 执行聚合管道。 */
+  aggregate: bind<[string, string, string, string, number], QueryResult>("Mongo.Aggregate", (id: string, database: string, collection: string, pipelineJSON: string, limit: number) => [id, database, collection, pipelineJSON, limit]),
   /** ClearCollection 清空集合。 */
   clearCollection: bind<[string, string, string], void>("Mongo.ClearCollection", (id: string, database: string, name: string) => [id, database, name]),
   /** Count 统计文档数。 */
   count: bind<[string, string, string], number>("Mongo.Count", (id: string, database: string, collection: string) => [id, database, collection]),
   /** CreateCollection 创建集合。 */
   createCollection: bind<[string, string, string], void>("Mongo.CreateCollection", (id: string, database: string, name: string) => [id, database, name]),
+  /** CreateIndex 创建索引。 */
+  createIndex: bind<[string, string, string, string, boolean], void>("Mongo.CreateIndex", (id: string, database: string, collection: string, keysJSON: string, unique: boolean) => [id, database, collection, keysJSON, unique]),
   /** Delete 删除文档。 */
   delete: bind<[string, string, string, string], number>("Mongo.Delete", (id: string, database: string, collection: string, docID: string) => [id, database, collection, docID]),
   /** DropCollection 删除集合。 */
   dropCollection: bind<[string, string, string], void>("Mongo.DropCollection", (id: string, database: string, name: string) => [id, database, name]),
   /** DropDatabase 删除数据库。 */
   dropDatabase: bind<[string, string], void>("Mongo.DropDatabase", (id: string, database: string) => [id, database]),
+  /** DropIndex 删除索引。 */
+  dropIndex: bind<[string, string, string, string], void>("Mongo.DropIndex", (id: string, database: string, collection: string, name: string) => [id, database, collection, name]),
   /** Find 分页查询文档。 */
   find: bind<[string, string, string, string, number, number], MongoDocResult>("Mongo.Find", (id: string, database: string, collection: string, filter: string, page: number, pageSize: number) => [id, database, collection, filter, page, pageSize]),
+  /** Indexes 列出索引。 */
+  indexes: bind<[string, string, string], MongoIndexDef[]>("Mongo.Indexes", (id: string, database: string, collection: string) => [id, database, collection]),
   /** Insert 插入文档。 */
   insert: bind<[string, string, string, string], string>("Mongo.Insert", (id: string, database: string, collection: string, doc: string) => [id, database, collection, doc]),
   /** RenameCollection 重命名集合。 */
   renameCollection: bind<[string, string, string, string], void>("Mongo.RenameCollection", (id: string, database: string, oldName: string, newName: string) => [id, database, oldName, newName]),
+  /** Replace 整体替换文档。 */
+  replace: bind<[string, string, string, string, string], number>("Mongo.Replace", (id: string, database: string, collection: string, docID: string, docJSON: string) => [id, database, collection, docID, docJSON]),
   /** UpdateField 更新文档字段。 */
   updateField: bind<[string, string, string, string, string, string], number>("Mongo.UpdateField", (id: string, database: string, collection: string, docID: string, field: string, valueJSON: string) => [id, database, collection, docID, field, valueJSON]),
 } as const;
 
 /** RedisService 提供 Redis 键浏览与编辑。 */
 export const Redis = {
+  /** Command 执行原始 Redis 命令。 */
+  command: bind<[string, number, string], RedisCommandResult>("Redis.Command", (id: string, dbIndex: number, command: string) => [id, dbIndex, command]),
   /** Delete 删除键。 */
   delete: bind<[string, number, string], number>("Redis.Delete", (id: string, dbIndex: number, key: string) => [id, dbIndex, key]),
+  /** DeletePattern 删除匹配的键。 */
+  deletePattern: bind<[string, number, string], number>("Redis.DeletePattern", (id: string, dbIndex: number, pattern: string) => [id, dbIndex, pattern]),
+  /** Expire 设置键 TTL，0 表示永久。 */
+  expire: bind<[string, number, string, number], void>("Redis.Expire", (id: string, dbIndex: number, key: string, ttl: number) => [id, dbIndex, key, ttl]),
+  /** HashDelete 删除 hash 字段。 */
+  hashDelete: bind<[string, number, string, string], void>("Redis.HashDelete", (id: string, dbIndex: number, key: string, field: string) => [id, dbIndex, key, field]),
+  /** HashSet 写入 hash 字段。 */
+  hashSet: bind<[string, number, string, string, string], void>("Redis.HashSet", (id: string, dbIndex: number, key: string, field: string, value: string) => [id, dbIndex, key, field, value]),
+  /** ListPush 追加 list 元素。 */
+  listPush: bind<[string, number, string, string], void>("Redis.ListPush", (id: string, dbIndex: number, key: string, value: string) => [id, dbIndex, key, value]),
+  /** ListRemove 删除指定索引的 list 元素。 */
+  listRemove: bind<[string, number, string, number], void>("Redis.ListRemove", (id: string, dbIndex: number, key: string, index: number) => [id, dbIndex, key, index]),
+  /** ListSet 按索引修改 list 元素。 */
+  listSet: bind<[string, number, string, number, string], void>("Redis.ListSet", (id: string, dbIndex: number, key: string, index: number, value: string) => [id, dbIndex, key, index, value]),
+  /** Rename 重命名键。 */
+  rename: bind<[string, number, string, string], void>("Redis.Rename", (id: string, dbIndex: number, key: string, newKey: string) => [id, dbIndex, key, newKey]),
   /** Scan 扫描匹配的键。 */
   scan: bind<[string, number, string], RedisKeyInfo[]>("Redis.Scan", (id: string, dbIndex: number, pattern: string) => [id, dbIndex, pattern]),
   /** Set 写入字符串键。 */
   set: bind<[string, number, string, string, number], void>("Redis.Set", (id: string, dbIndex: number, key: string, value: string, ttl: number) => [id, dbIndex, key, value, ttl]),
+  /** SetAdd 添加 set 成员。 */
+  setAdd: bind<[string, number, string, string], void>("Redis.SetAdd", (id: string, dbIndex: number, key: string, member: string) => [id, dbIndex, key, member]),
+  /** SetRemove 删除 set 成员。 */
+  setRemove: bind<[string, number, string, string], void>("Redis.SetRemove", (id: string, dbIndex: number, key: string, member: string) => [id, dbIndex, key, member]),
   /** Stats 返回键数量与内存占用。 */
   stats: bind<[string, number], RedisStats>("Redis.Stats", (id: string, dbIndex: number) => [id, dbIndex]),
   /** Value 读取键值。 */
   value: bind<[string, number, string], RedisValue>("Redis.Value", (id: string, dbIndex: number, key: string) => [id, dbIndex, key]),
+  /** ZAdd 添加 zset 成员。 */
+  zAdd: bind<[string, number, string, string, number], void>("Redis.ZAdd", (id: string, dbIndex: number, key: string, member: string, score: number) => [id, dbIndex, key, member, score]),
+  /** ZRemove 删除 zset 成员。 */
+  zRemove: bind<[string, number, string, string], void>("Redis.ZRemove", (id: string, dbIndex: number, key: string, member: string) => [id, dbIndex, key, member]),
 } as const;
 
 /** SettingsService 提供设置读写。 */
@@ -376,6 +525,32 @@ export const Updater = {
   install: bind<[], boolean>("Updater.Install", () => []),
   /** State 返回当前更新状态快照。 */
   state: bind<[], UpdateState>("Updater.State", () => []),
+} as const;
+
+/** WorkspaceService 提供查询历史与 SQL 片段。 */
+export const Workspace = {
+  /** AppendHistory 追加一条查询历史。 */
+  appendHistory: bind<[QueryHistoryEntry], boolean>("Workspace.AppendHistory", (entry: QueryHistoryEntry) => [entry]),
+  /** ClearHistory 清空查询历史。 */
+  clearHistory: bind<[], boolean>("Workspace.ClearHistory", () => []),
+  /** DeleteSnippet 删除一个片段。 */
+  deleteSnippet: bind<[string], boolean>("Workspace.DeleteSnippet", (id: string) => [id]),
+  /** History 返回查询历史。 */
+  history: bind<[], QueryHistoryEntry[]>("Workspace.History", () => []),
+  /** SaveSnippet 新增或更新一个片段。 */
+  saveSnippet: bind<[SqlSnippet], SqlSnippet>("Workspace.SaveSnippet", (snippet: SqlSnippet) => [snippet]),
+  /** Snippets 返回 SQL 片段列表。 */
+  snippets: bind<[], SqlSnippet[]>("Workspace.Snippets", () => []),
+} as const;
+
+/** ImportService 负责 CSV / Excel 整表导入。 */
+export const Import = {
+  /** PickFile 打开原生文件对话框选择导入文件，取消时返回空串。 */
+  pickFile: bind<[], string>("Import.PickFile", () => []),
+  /** Preview 解析文件并返回表头、前 50 行与总行数。 */
+  preview: bind<[ImportOptions], ImportPreview>("Import.Preview", (opts: ImportOptions) => [opts]),
+  /** Run 执行导入，全部合法后在一个事务内写入。 */
+  run: bind<[string, string, string, string, ImportOptions], ImportResult>("Import.Run", (id: string, database: string, schema: string, table: string, opts: ImportOptions) => [id, database, schema, table, opts]),
 } as const;
 
 // ---- Events ----

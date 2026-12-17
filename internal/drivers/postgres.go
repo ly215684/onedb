@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/url"
 	"reflect"
@@ -607,4 +608,285 @@ func normalizePostgres(v any) any {
 		}
 		return ""
 	}
+}
+
+// ---- 对象浏览 ----
+
+// ListObjects 列出指定类别的数据库对象。
+func (p *Postgres) ListObjects(ctx context.Context, db, schema string, kind model.ObjectKind) ([]model.DbObject, error) {
+	pool, err := p.pool(db)
+	if err != nil {
+		return nil, err
+	}
+	sc := p.schemaOf(schema)
+	out := []model.DbObject{}
+	switch kind {
+	case model.ObjectTable:
+		tables, err := p.ListTables(ctx, db, schema)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range tables {
+			out = append(out, model.DbObject{Name: name, Schema: sc, Kind: kind})
+		}
+		return out, nil
+	case model.ObjectView:
+		rows, err := pool.QueryContext(ctx,
+			"SELECT table_name FROM information_schema.views WHERE table_schema = $1 ORDER BY table_name", sc)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{Name: name, Schema: sc, Kind: kind})
+		}
+		return out, rows.Err()
+	case model.ObjectProcedure, model.ObjectFunction:
+		rows, err := pool.QueryContext(ctx,
+			`SELECT routine_name FROM information_schema.routines
+			 WHERE routine_schema = $1 AND routine_type = $2 ORDER BY routine_name`,
+			sc, strings.ToUpper(string(kind)))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{Name: name, Schema: sc, Kind: kind})
+		}
+		return out, rows.Err()
+	case model.ObjectTrigger:
+		rows, err := pool.QueryContext(ctx,
+			`SELECT trigger_name, event_object_table, action_timing, event_manipulation
+			 FROM information_schema.triggers WHERE trigger_schema = $1 ORDER BY trigger_name`, sc)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name, table, timing, event string
+			if err := rows.Scan(&name, &table, &timing, &event); err != nil {
+				return nil, err
+			}
+			out = append(out, model.DbObject{
+				Name:   name,
+				Schema: sc,
+				Kind:   kind,
+				Detail: strings.TrimSpace(timing + " " + event + " ON " + table),
+			})
+		}
+		return out, rows.Err()
+	}
+	return out, nil
+}
+
+// GetObjectDDL 返回对象定义语句。
+func (p *Postgres) GetObjectDDL(ctx context.Context, db, schema string, kind model.ObjectKind, name string) (string, error) {
+	pool, err := p.pool(db)
+	if err != nil {
+		return "", err
+	}
+	sc := p.schemaOf(schema)
+	qualified := p.QuoteIdent(sc) + "." + p.QuoteIdent(name)
+	switch kind {
+	case model.ObjectView:
+		var def string
+		if err := pool.QueryRowContext(ctx, "SELECT pg_get_viewdef($1::regclass, true)", qualified).Scan(&def); err != nil {
+			return "", err
+		}
+		return "CREATE OR REPLACE VIEW " + qualified + " AS\n" + def, nil
+	case model.ObjectFunction, model.ObjectProcedure:
+		var def string
+		err := pool.QueryRowContext(ctx,
+			`SELECT pg_get_functiondef(pr.oid) FROM pg_proc pr
+			 JOIN pg_namespace n ON n.oid = pr.pronamespace
+			 WHERE n.nspname = $1 AND pr.proname = $2 ORDER BY pr.oid LIMIT 1`, sc, name).Scan(&def)
+		if err != nil {
+			return "", err
+		}
+		return def, nil
+	case model.ObjectTrigger:
+		var def string
+		err := pool.QueryRowContext(ctx,
+			`SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
+			 JOIN pg_class c ON c.oid = t.tgrelid
+			 JOIN pg_namespace n ON n.oid = c.relnamespace
+			 WHERE n.nspname = $1 AND t.tgname = $2 AND NOT t.tgisinternal LIMIT 1`, sc, name).Scan(&def)
+		if err != nil {
+			return "", err
+		}
+		return def, nil
+	}
+	return "", fmt.Errorf("不支持查看该对象定义")
+}
+
+// DropObject 删除一个数据库对象。
+func (p *Postgres) DropObject(ctx context.Context, db, schema string, kind model.ObjectKind, name string) error {
+	pool, err := p.pool(db)
+	if err != nil {
+		return err
+	}
+	sc := p.schemaOf(schema)
+	qualified := p.QuoteIdent(sc) + "." + p.QuoteIdent(name)
+	var statement string
+	switch kind {
+	case model.ObjectView:
+		statement = "DROP VIEW " + qualified
+	case model.ObjectProcedure:
+		statement = "DROP PROCEDURE " + qualified
+	case model.ObjectFunction:
+		statement = "DROP FUNCTION " + qualified
+	case model.ObjectTrigger:
+		var table string
+		if err := pool.QueryRowContext(ctx,
+			`SELECT c.relname FROM pg_trigger t
+			 JOIN pg_class c ON c.oid = t.tgrelid
+			 JOIN pg_namespace n ON n.oid = c.relnamespace
+			 WHERE n.nspname = $1 AND t.tgname = $2 AND NOT t.tgisinternal LIMIT 1`, sc, name).Scan(&table); err != nil {
+			return err
+		}
+		statement = "DROP TRIGGER " + p.QuoteIdent(name) + " ON " + p.QuoteIdent(sc) + "." + p.QuoteIdent(table)
+	case model.ObjectTable:
+		statement = "DROP TABLE " + qualified
+	default:
+		return fmt.Errorf("不支持删除该对象")
+	}
+	_, err = pool.ExecContext(ctx, statement)
+	return err
+}
+
+// Explain 返回执行计划。
+func (p *Postgres) Explain(ctx context.Context, db, schema, statement string) (model.QueryResult, error) {
+	return p.Query(ctx, db, schema, "EXPLAIN (FORMAT TEXT) "+strings.TrimSpace(strings.TrimSuffix(statement, ";")), 0)
+}
+
+// SearchObjects 按关键字搜索表与列。
+func (p *Postgres) SearchObjects(ctx context.Context, db, schema, keyword string) ([]model.DbObject, error) {
+	pool, err := p.pool(db)
+	if err != nil {
+		return nil, err
+	}
+	sc := p.schemaOf(schema)
+	like := "%" + keyword + "%"
+	out := []model.DbObject{}
+	seen := map[string]bool{}
+
+	rows, err := pool.QueryContext(ctx,
+		`SELECT c.relname, c.relkind FROM pg_class c
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND c.relkind IN ('r','p','v') AND c.relname ILIKE $2
+		 ORDER BY c.relname LIMIT 200`, sc, like)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var name, relkind string
+		if err := rows.Scan(&name, &relkind); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		kind := model.ObjectTable
+		if relkind == "v" {
+			kind = model.ObjectView
+		}
+		key := string(kind) + ":" + name + ":"
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.DbObject{Name: name, Schema: sc, Kind: kind})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	colRows, err := pool.QueryContext(ctx,
+		`SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod)
+		 FROM pg_attribute a
+		 JOIN pg_class c ON c.oid = a.attrelid
+		 JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND a.attnum > 0 AND NOT a.attisdropped
+		   AND c.relkind IN ('r','p','v') AND a.attname ILIKE $2
+		 ORDER BY c.relname, a.attnum LIMIT 200`, sc, like)
+	if err != nil {
+		return nil, err
+	}
+	defer colRows.Close()
+	for colRows.Next() {
+		var table, column, colType string
+		if err := colRows.Scan(&table, &column, &colType); err != nil {
+			return nil, err
+		}
+		detail := fmt.Sprintf("列 %s · %s", column, colType)
+		key := "table:" + table + ":" + detail
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.DbObject{Name: table, Schema: sc, Kind: model.ObjectTable, Detail: detail})
+	}
+	return out, colRows.Err()
+}
+
+// Catalog 返回表与列元数据。
+func (p *Postgres) Catalog(ctx context.Context, db, schema string) (model.Catalog, error) {
+	pool, err := p.pool(db)
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	sc := p.schemaOf(schema)
+	out := model.Catalog{Tables: []string{}, Columns: map[string][]string{}}
+	rows, err := pool.QueryContext(ctx,
+		`SELECT table_name, column_name FROM information_schema.columns
+		 WHERE table_schema = $1 ORDER BY table_name, ordinal_position`, sc)
+	if err != nil {
+		return model.Catalog{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return model.Catalog{}, err
+		}
+		if _, ok := out.Columns[table]; !ok {
+			out.Tables = append(out.Tables, table)
+		}
+		out.Columns[table] = append(out.Columns[table], column)
+	}
+	return out, rows.Err()
+}
+
+// ExecDDL 依次执行 DDL 语句。
+func (p *Postgres) ExecDDL(ctx context.Context, db, schema string, statements []string) error {
+	pool, err := p.pool(db)
+	if err != nil {
+		return err
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if schema != "" {
+		if _, err := conn.ExecContext(ctx, "SET search_path TO "+p.QuoteIdent(schema)+", public"); err != nil {
+			return err
+		}
+	}
+	for _, statement := range statements {
+		if strings.HasPrefix(strings.TrimSpace(statement), "--") {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }

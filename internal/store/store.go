@@ -17,7 +17,11 @@ import (
 const (
 	connectionsFile = "connections.json"
 	settingsFile    = "settings.json"
+	historyFile     = "query-history.json"
+	snippetsFile    = "snippets.json"
 	storeDirName    = "onedb-store"
+	// MaxHistory 查询历史保留条数上限。
+	MaxHistory = 200
 )
 
 // Store 是懒初始化的 JSON 存储。
@@ -168,4 +172,55 @@ func (s *Store) LoadSettings() model.AppSettings {
 // SaveSettings 写入设置。
 func (s *Store) SaveSettings(settings model.AppSettings) error {
 	return s.write(settingsFile, settings)
+}
+
+// LoadHistory 读取查询历史。
+func (s *Store) LoadHistory() []model.QueryHistoryEntry {
+	list := []model.QueryHistoryEntry{}
+	if err := s.read(historyFile, &list); err != nil || list == nil {
+		return []model.QueryHistoryEntry{}
+	}
+	return list
+}
+
+// SaveHistory 写入查询历史。
+func (s *Store) SaveHistory(list []model.QueryHistoryEntry) error {
+	if list == nil {
+		list = []model.QueryHistoryEntry{}
+	}
+	return s.write(historyFile, list)
+}
+
+// AppendHistory 头部插入一条历史并截断到上限。
+func (s *Store) AppendHistory(entry model.QueryHistoryEntry, max int) error {
+	if max <= 0 {
+		max = MaxHistory
+	}
+	list := append([]model.QueryHistoryEntry{entry}, s.LoadHistory()...)
+	if len(list) > max {
+		list = list[:max]
+	}
+	return s.SaveHistory(list)
+}
+
+// ClearHistory 清空查询历史。
+func (s *Store) ClearHistory() error {
+	return s.SaveHistory([]model.QueryHistoryEntry{})
+}
+
+// LoadSnippets 读取 SQL 片段。
+func (s *Store) LoadSnippets() []model.SqlSnippet {
+	list := []model.SqlSnippet{}
+	if err := s.read(snippetsFile, &list); err != nil || list == nil {
+		return []model.SqlSnippet{}
+	}
+	return list
+}
+
+// SaveSnippets 写入 SQL 片段。
+func (s *Store) SaveSnippets(list []model.SqlSnippet) error {
+	if list == nil {
+		list = []model.SqlSnippet{}
+	}
+	return s.write(snippetsFile, list)
 }

@@ -39,6 +39,15 @@ const (
 	DensityLarge   Density = "large"
 )
 
+// ThemeStyle 界面配色风格。
+type ThemeStyle string
+
+const (
+	StyleCool     ThemeStyle = "cool"
+	StyleWarm     ThemeStyle = "warm"
+	StyleContrast ThemeStyle = "contrast"
+)
+
 // Language 界面语言。
 type Language string
 
@@ -210,6 +219,99 @@ type PendingChange struct {
 	Row    map[string]any    `json:"row,omitempty"`
 }
 
+// ObjectKind 数据库对象类型。
+type ObjectKind string
+
+const (
+	ObjectTable     ObjectKind = "table"
+	ObjectView      ObjectKind = "view"
+	ObjectProcedure ObjectKind = "procedure"
+	ObjectFunction  ObjectKind = "function"
+	ObjectTrigger   ObjectKind = "trigger"
+)
+
+// DbObject 一个数据库对象。
+type DbObject struct {
+	Name   string     `json:"name"`
+	Schema string     `json:"schema,omitempty"`
+	Kind   ObjectKind `json:"kind"`
+	Detail string     `json:"detail,omitempty"`
+}
+
+// Catalog 用于 SQL 补全的表与列元数据。
+type Catalog struct {
+	Tables  []string            `json:"tables"`
+	Columns map[string][]string `json:"columns"`
+}
+
+// QueryHistoryEntry 一条查询历史。
+type QueryHistoryEntry struct {
+	ID           string `json:"id"`
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	SQL          string `json:"sql"`
+	OK           bool   `json:"ok"`
+	DurationMs   int64  `json:"durationMs"`
+	CreatedAt    int64  `json:"createdAt"`
+}
+
+// SqlSnippet 一个 SQL 片段。
+type SqlSnippet struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	SQL          string `json:"sql"`
+	ConnectionID string `json:"connectionId,omitempty"`
+	CreatedAt    int64  `json:"createdAt"`
+}
+
+// RedisCommandResult Redis 命令台结果。
+type RedisCommandResult struct {
+	Type  string `json:"type"` // string / array / map / number
+	Value any    `json:"value"`
+}
+
+// MongoIndexDef 一个 MongoDB 索引。
+type MongoIndexDef struct {
+	Name   string `json:"name"`
+	Keys   string `json:"keys"`
+	Unique bool   `json:"unique"`
+}
+
+// ImportColumnMapping 导入时文件列到目标列的映射。
+type ImportColumnMapping struct {
+	Source int    `json:"source"`
+	Target string `json:"target"`
+}
+
+// ImportOptions 导入选项。
+type ImportOptions struct {
+	Path        string                `json:"path"`
+	Sheet       string                `json:"sheet,omitempty"`
+	HasHeader   bool                  `json:"hasHeader"`
+	Delimiter   string                `json:"delimiter,omitempty"`
+	Encoding    string                `json:"encoding,omitempty"`
+	EmptyAsNull bool                  `json:"emptyAsNull"`
+	Mapping     []ImportColumnMapping `json:"mapping"`
+	Mode        string                `json:"mode"` // append | truncate
+}
+
+// ImportPreview 导入预览。
+type ImportPreview struct {
+	Headers   []string   `json:"headers"`
+	Rows      [][]string `json:"rows"`
+	TotalRows int        `json:"totalRows"`
+	Sheets    []string   `json:"sheets,omitempty"`
+}
+
+// ImportResult 导入结果。
+type ImportResult struct {
+	Total    int      `json:"total"`
+	Imported int      `json:"imported"`
+	Failed   int      `json:"failed"`
+	Errors   []string `json:"errors,omitempty"`
+}
+
 // MongoDoc 一条 MongoDB 文档。
 type MongoDoc struct {
 	ID      string            `json:"_id"`
@@ -272,14 +374,19 @@ type ERDiagram struct {
 
 // AppSettings 应用设置。
 type AppSettings struct {
-	Theme             ThemeMode `json:"theme"`
-	Accent            string    `json:"accent"`
-	Density           Density   `json:"density"`
-	Language          Language  `json:"language"`
-	EditorLigatures   bool      `json:"editorLigatures"`
-	ShowDbColorLabels bool      `json:"showDbColorLabels"`
-	DefaultLimit      int       `json:"defaultLimit"`
-	DefaultPageSize   int       `json:"defaultPageSize"`
+	Theme             ThemeMode  `json:"theme"`
+	ThemeStyle        ThemeStyle `json:"themeStyle"`
+	Accent            string     `json:"accent"`
+	Density           Density    `json:"density"`
+	Language          Language   `json:"language"`
+	EditorLigatures   bool       `json:"editorLigatures"`
+	ShowDbColorLabels bool       `json:"showDbColorLabels"`
+	DefaultLimit      int        `json:"defaultLimit"`
+	DefaultPageSize   int        `json:"defaultPageSize"`
+	SidebarWidth      int        `json:"sidebarWidth"`
+	ResultPaneHeight  int        `json:"resultPaneHeight"`
+	PinnedConnections []string   `json:"pinnedConnections,omitempty"`
+	VirtualScroll     bool       `json:"virtualScroll"`
 }
 
 // UpdateState 自动更新状态快照。
@@ -300,6 +407,7 @@ type UpdateState struct {
 func DefaultSettings() AppSettings {
 	return AppSettings{
 		Theme:             ThemeLight,
+		ThemeStyle:        StyleCool,
 		Accent:            "#3A66E2",
 		Density:           DensityComfy,
 		Language:          LanguageZH,
@@ -307,6 +415,9 @@ func DefaultSettings() AppSettings {
 		ShowDbColorLabels: true,
 		DefaultLimit:      200,
 		DefaultPageSize:   100,
+		SidebarWidth:      280,
+		ResultPaneHeight:  44,
+		VirtualScroll:     true,
 	}
 }
 
