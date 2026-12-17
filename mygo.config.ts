@@ -4,7 +4,7 @@ export default defineConfig({
   name: 'OneDB',
   slug: 'onedb',
   identifier: 'com.onedb.desktop',
-  version: '0.2.0',
+  version: '0.2.1',
   copyright: '© 2026 OneDB',
   publisher: 'OneDB',
   devUrl: 'http://localhost:5173',
