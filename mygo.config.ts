@@ -18,7 +18,7 @@ export default defineConfig({
     github: 'ly215684/onedb'
   },
   macos: {
-    minimumSystemVersion: '12.0'
+    minimumSystemVersion: '13.0'
   },
   linux: {
     maintainer: 'OneDB',

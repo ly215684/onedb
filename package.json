@@ -16,7 +16,7 @@
     "release": "node scripts/release.mjs patch --tag --push"
   },
   "dependencies": {
-    "mygo-runtime": "^1.0.0-beta.11"
+    "mygo-runtime": "1.0.0-beta.14"
   },
   "devDependencies": {
     "@codemirror/lang-sql": "^6.10.0",
@@ -30,7 +30,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "@xyflow/react": "^12.12.0",
     "lucide-react": "^0.474.0",
-    "mygo-cli": "1.0.0-beta.9",
+    "mygo-cli": "1.0.0-beta.14",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "sql-formatter": "^15.10.1",
